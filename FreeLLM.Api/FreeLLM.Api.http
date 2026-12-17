@@ -1,0 +1,6 @@
+@FreeLLM.Api_HostAddress = http://localhost:5239
+
+GET {{FreeLLM.Api_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

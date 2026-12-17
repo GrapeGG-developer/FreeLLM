@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FreeLLM Dashboard</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>FreeLLM Dashboard</h1>
+            <nav>
+                <button class="nav-btn active" data-tab="models">Модели</button>
+                <button class="nav-btn" data-tab="requests">Запросы</button>
+                <button class="nav-btn" data-tab="logs">Логи</button>
+            </nav>
+        </header>
+
+        <main>
+            <section id="models" class="tab-content active">
+                <h2>Доступные модели</h2>
+                <div class="models-grid">
+                    <!-- Модели будут загружены через API -->
+                </div>
+            </section>
+
+            <section id="requests" class="tab-content">
+                <h2>Запросы к API</h2>
+                <div class="request-form">
+                    <textarea id="prompt" placeholder="Введите ваш запрос..."></textarea>
+                    <select id="model-select">
+                        <option value="">Выберите модель</option>
+                    </select>
+                    <button id="send-request">Отправить</button>
+                </div>
+                <div class="requests-list">
+                    <!-- История запросов -->
+                </div>
+            </section>
+
+            <section id="logs" class="tab-content">
+                <h2>Системные логи</h2>
+                <div class="logs-container">
+                    <pre id="logs-content"></pre>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <script src="script.js"></script>
+</body>
+</html>

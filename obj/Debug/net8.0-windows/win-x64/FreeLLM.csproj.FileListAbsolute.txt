@@ -1,0 +1,5 @@
+G:\Projects\Orca\Main\FreeLLM\obj\Debug\net8.0-windows\win-x64\FreeLLM.csproj.AssemblyReference.cache
+G:\Projects\Orca\Main\FreeLLM\obj\Debug\net8.0-windows\win-x64\FreeLLM.GeneratedMSBuildEditorConfig.editorconfig
+G:\Projects\Orca\Main\FreeLLM\obj\Debug\net8.0-windows\win-x64\FreeLLM.AssemblyInfoInputs.cache
+G:\Projects\Orca\Main\FreeLLM\obj\Debug\net8.0-windows\win-x64\FreeLLM.AssemblyInfo.cs
+G:\Projects\Orca\Main\FreeLLM\obj\Debug\net8.0-windows\win-x64\FreeLLM.csproj.CoreCompileInputs.cache

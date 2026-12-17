@@ -1,0 +1,45 @@
+// FreeLLM Dashboard — WayUI layout file
+// WayUI format (.way): declarative UI blocks. This file is a reference
+// spec; the actual rendering is done by WayHost.cs (C# side).
+//
+// ── way format grammar ──
+//
+//   (window
+//     :title    "FreeLLM Dashboard"
+//     :size     1100x720
+//     :min      700x450
+//     :fullscreen true          ; toggled with F11, no UI button
+//     :stack
+//       (caption-bar
+//         :logo   "Logo.png"    ; native-size, no squish
+//         :title  "FreeLLM"
+//         :buttons min,max,close)
+//       (tabs
+//         (tab "Terminal"
+//           :view terminal-log
+//           :font "Segoe UI Thin"
+//           :font-size 13)
+//         (tab "Dashboard"
+//           :view webview2
+//           :url auto)          ; from ~/.free-llm/config.json
+//       )
+//       (status-pill
+//         :running "running · http://127.0.0.1:4000"
+//         :offline "free-llm offline")
+//       (branding-bar
+//         :text "GrapeScript · FreeLLM Dashboard · WayUI"
+//         :logo "Logo2.png"))
+
+// ── current build ──
+(window
+  :title "FreeLLM Dashboard"
+  :size 1100x720
+  :min 700x450
+  :fullscreen true
+  :stack
+    (caption-bar :logo "Logo.png" :title "FreeLLM" :buttons min,max,close)
+    (tabs
+      (tab "Terminal" :view terminal-log :font "Segoe UI Thin" :font-size 13)
+      (tab "Dashboard" :view webview2 :url auto))
+    (status-pill :running "running · http://127.0.0.1:4000" :offline "free-llm offline")
+    (branding-bar :text "GrapeScript · FreeLLM Dashboard · WayUI" :logo "Logo2.png"))
