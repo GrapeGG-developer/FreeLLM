@@ -1,5 +1,5 @@
 {
-  "_комментарий": "Шаблон для keys.routing.json. Скопируйте в keys.routing.json и вставьте ключи OpenCode Zen в массив keys.",
+  "description": "Copy this file to keys.routing.json and insert your real keys. Keep keys.routing.json out of git.",
   "provider": "opencode-zen",
   "base_url": "https://opencode.ai/zen/v1",
   "free_model": "opencode/deepseek-v4.1-flash-free",
@@ -7,15 +7,15 @@
   "switch_status_codes": [429, 402, 403],
   "cooldown_seconds": 3600,
   "keys": [
-    "ВСТАВЬТЕ_КЛЮЧ_1",
-    "ВСТАВЬТЕ_КЛЮЧ_2",
-    "ВСТАВЬТЕ_КЛЮЧ_3",
-    "ВСТАВЬТЕ_КЛЮЧ_4",
-    "ВСТАВЬТЕ_КЛЮЧ_5",
-    "ВСТАВЬТЕ_КЛЮЧ_6",
-    "ВСТАВЬТЕ_КЛЮЧ_7",
-    "ВСТАВЬТЕ_КЛЮЧ_8",
-    "ВСТАВЬТЕ_КЛЮЧ_9",
-    "ВСТАВЬТЕ_КЛЮЧ_10"
+    "YOUR_KEY_1",
+    "YOUR_KEY_2",
+    "YOUR_KEY_3",
+    "YOUR_KEY_4",
+    "YOUR_KEY_5",
+    "YOUR_KEY_6",
+    "YOUR_KEY_7",
+    "YOUR_KEY_8",
+    "YOUR_KEY_9",
+    "YOUR_KEY_10"
   ]
 }
