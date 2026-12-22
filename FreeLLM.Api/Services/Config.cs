@@ -62,21 +62,24 @@ public class Config
 
     private string? FindFreeLlm()
     {
-        try
+        // Fast, non-blocking PATH scan (no child process).
+        var exts = new[] { ".cmd", ".bat", ".exe", "" };
+        var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
+        foreach (var rawDir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
         {
-            var psi = new ProcessStartInfo("where.exe", "free-llm")
+            var dir = rawDir.Trim().Trim('"');
+            if (dir.Length == 0) continue;
+            foreach (var ext in exts)
             {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-            };
-            using var p = Process.Start(psi)!;
-            p.WaitForExit(3000);
-            var line = p.StandardOutput.ReadLine()?.Trim();
-            if (!string.IsNullOrEmpty(line) && File.Exists(line))
-                return line;
+                try
+                {
+                    var candidate = Path.Combine(dir, "free-llm" + ext);
+                    if (File.Exists(candidate))
+                        return candidate;
+                }
+                catch { }
+            }
         }
-        catch { }
 
         const string fallback = @"C:\npm-global\free-llm.cmd";
         if (File.Exists(fallback))

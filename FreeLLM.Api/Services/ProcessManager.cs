@@ -9,7 +9,9 @@ using Microsoft.Extensions.Logging;
 namespace FreeLLM.Api.Services;
 
 /// <summary>
-/// Manages free-llm process lifecycle
+/// Manages free-llm process lifecycle. All methods avoid blocking waits on
+/// request threads and report real status/error lines to the console and to
+/// connected dashboard clients.
 /// </summary>
 public class ProcessManager
 {
@@ -19,6 +21,7 @@ public class ProcessManager
     private DateTime _startTime;
     private DateTime _noRestartUntil = DateTime.MinValue;
     private int _restartCount = 0;
+    private string? _lastError;
     private readonly HttpClient _httpClient;
 
     public int? ProcessId => _process?.Id;
@@ -46,14 +49,16 @@ public class ProcessManager
             var config = Config.GetConfig();
             if (string.IsNullOrEmpty(config.FreeLlmPath))
             {
-                _logger.LogError("free-llm not found");
+                _lastError = "free-llm не найден в PATH или C:\\npm-global";
+                _logger.LogError("{Error}", _lastError);
+                await BroadcastLogAsync(_lastError);
                 return false;
             }
 
             var psi = new ProcessStartInfo
             {
                 FileName = "cmd.exe",
-                Arguments = $"/c \"{config.FreeLlmPath}\" start",
+                Arguments = $"/c \"\"{config.FreeLlmPath}\"\" start",
                 WorkingDirectory = config.WorkDir,
                 UseShellExecute = false,
                 CreateNoWindow = true,
@@ -68,26 +73,34 @@ public class ProcessManager
             _process.ErrorDataReceived += OnProcessError;
             _process.Exited += OnProcessExited;
 
+            _logger.LogInformation("Запуск free-llm: \"{Path}\" start (каталог {WorkDir})",
+                config.FreeLlmPath, config.WorkDir);
             _process.Start();
             _process.BeginOutputReadLine();
             _process.BeginErrorReadLine();
 
             _startTime = DateTime.UtcNow;
+            _lastError = null;
+            int pid = _process.Id;
 
-            _logger.LogInformation("Started free-llm process with PID: {Pid}", _process.Id);
+            _logger.LogInformation("Процесс free-llm запущен, PID: {Pid}", pid);
+            await BroadcastLogAsync($"Процесс free-llm запущен (PID {pid})");
 
             await UpdateStatusAsync();
             return true;
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to start free-llm process");
+            _lastError = ex.Message;
+            _logger.LogError(ex, "Не удалось запустить процесс free-llm");
+            await BroadcastLogAsync("Ошибка запуска free-llm: " + ex.Message);
             return false;
         }
     }
 
     /// <summary>
-    /// Stop free-llm process
+    /// Stop free-llm process. Non-blocking: kills the process tree and
+    /// refreshes status asynchronously.
     /// </summary>
     public void StopProcess(bool silent = false)
     {
@@ -95,24 +108,27 @@ public class ProcessManager
 
         var p = _process;
         _process = null;
+        if (p == null) return;
 
         try
         {
-            if (p != null && !p.HasExited)
+            if (!p.HasExited)
             {
-                try
-                {
-                    var kill = new ProcessStartInfo("taskkill.exe", $"/PID {p.Id} /T /F")
-                    { UseShellExecute = false, CreateNoWindow = true };
-                    using (var kp = Process.Start(kill)!) kp.WaitForExit(2000);
-                }
-                catch { p.Kill(); }
+                p.Kill(entireProcessTree: true);
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            _logger.LogWarning("Не удалось остановить процесс: {Message}", ex.Message);
+        }
+        finally
+        {
+            try { p.Dispose(); } catch { }
+        }
 
-        _logger.LogInformation("Stopped free-llm process");
-        UpdateStatusAsync().Wait();
+        _logger.LogInformation("Процесс free-llm остановлен");
+        _ = BroadcastLogAsync("Процесс free-llm остановлен");
+        _ = UpdateStatusAsync();
     }
 
     /// <summary>
@@ -123,8 +139,10 @@ public class ProcessManager
         StopProcess(silent: true);
         _noRestartUntil = DateTime.MinValue;
         _restartCount = 0;
+        _lastError = null;
 
-        _logger.LogInformation("Restarting free-llm process...");
+        _logger.LogInformation("Перезапуск процесса free-llm…");
+        await BroadcastLogAsync("Перезапуск free-llm…");
         await UpdateStatusAsync();
 
         await Task.Delay(1000);
@@ -139,7 +157,7 @@ public class ProcessManager
         try
         {
             var config = Config.GetConfig();
-            var response = await _httpClient.GetAsync(config.HealthUrl);
+            using var response = await _httpClient.GetAsync(config.HealthUrl);
             if (response.IsSuccessStatusCode)
             {
                 var content = await response.Content.ReadAsStringAsync();
@@ -151,9 +169,10 @@ public class ProcessManager
 
         try
         {
+            var cfg = Config.GetConfig();
             using var c = new TcpClient();
-            var t = c.ConnectAsync("127.0.0.1", Config.GetConfig().Port);
-            if (!t.Wait(TimeSpan.FromMilliseconds(500))) return false;
+            using var cts = new CancellationTokenSource(500);
+            await c.ConnectAsync(cfg.Host, cfg.Port, cts.Token);
             return c.Connected;
         }
         catch { return false; }
@@ -176,57 +195,71 @@ public class ProcessManager
             ProcessId = ProcessId,
             Uptime = Uptime,
             RestartCount = _restartCount,
-            LastError = GetLastError(),
+            LastError = _lastError,
             ConnectedClients = StatusHub.GetConnectionCount()
         };
     }
 
     private void OnProcessOutput(object sender, DataReceivedEventArgs e)
     {
-        if (e.Data != null)
-        {
-            _logger.LogInformation("free-llm: {Output}", e.Data);
-        }
+        if (e.Data == null) return;
+        _logger.LogInformation("free-llm: {Output}", e.Data);
+        _ = BroadcastLogAsync("free-llm: " + e.Data);
     }
 
     private void OnProcessError(object sender, DataReceivedEventArgs e)
     {
-        if (e.Data != null)
-        {
-            _logger.LogError("free-llm error: {Error}", e.Data);
-        }
+        if (e.Data == null) return;
+        _lastError = e.Data;
+        _logger.LogError("free-llm error: {Error}", e.Data);
+        _ = BroadcastLogAsync("ошибка free-llm: " + e.Data);
     }
 
-    private void OnProcessExited(object sender, EventArgs e)
+    private void OnProcessExited(object? sender, EventArgs e)
     {
-        _logger.LogInformation("free-llm process exited");
+        int code = -1;
+        try { code = (sender as Process)?.ExitCode ?? -1; } catch { }
 
+        _logger.LogInformation("Процесс free-llm завершился (код {Code})", code);
+        _ = BroadcastLogAsync($"Процесс free-llm завершился (код {code})");
+
+        // Auto-restart after an unexpected exit (but not right after a manual stop).
         if (!_noRestartUntil.Equals(DateTime.MinValue) && DateTime.UtcNow >= _noRestartUntil)
         {
             if (_restartCount < 5)
             {
                 _restartCount++;
-                _logger.LogInformation("Restarting free-llm (attempt {Attempt}/5)", _restartCount);
-
-                Task.Delay(2000).ContinueWith(_ =>
-                {
-                    StartAsync().Wait();
-                });
+                _logger.LogInformation("Перезапуск free-llm через 2 с (попытка {Attempt}/5)", _restartCount);
+                _ = BroadcastLogAsync($"Перезапуск free-llm (попытка {_restartCount}/5)");
+                _ = RestartAfterDelayAsync();
             }
         }
 
-        UpdateStatusAsync().Wait();
+        _ = UpdateStatusAsync();
     }
 
-    private string? GetLastError()
+    private async Task RestartAfterDelayAsync()
     {
-        // Could be enhanced to track last error
-        return null;
+        await Task.Delay(2000);
+        if (DateTime.UtcNow >= _noRestartUntil)
+            await StartAsync();
+    }
+
+    private async Task BroadcastLogAsync(string message)
+    {
+        await StatusHub.BroadcastLog(_hubContext, message);
     }
 
     private async Task UpdateStatusAsync()
     {
-        var status = await GetStatusAsync();
-        await StatusHub.BroadcastStatusUpdate(_hubContext, status);
+        try
+        {
+            var status = await GetStatusAsync();
+            await StatusHub.BroadcastStatusUpdate(_hubContext, status);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning("Не удалось обновить статус: {Message}", ex.Message);
+        }
     }
 }

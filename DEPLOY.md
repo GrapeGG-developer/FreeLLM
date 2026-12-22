@@ -1,72 +1,87 @@
-# FreeLLM — CI/CD и деплой
+# FreeLLM — CI/CD и релизы
 
 ## Что где
 
 | Файл | Назначение |
 |------|-----------|
-| `.github/workflows/ci.yml` | Сборка на каждый push/PR в main — артефакт `FreeLLM-win-x64` |
-| `.github/workflows/release.yml` | GitHub Release с `FreeLLM.exe` при теге `v*` |
-| `build-and-run.bat` | Локальная сборка + запуск (для разработки) |
+| `.github/workflows/ci.yml` | Сборка + публикация self-contained single-file `FreeLLM.exe` на push/PR в `main`/`master` |
+| `.github/workflows/release.yml` | GitHub Release с `FreeLLM.exe` и установщиком `FreeLLM-1.0.0.0-Setup.exe` при пуше тега `v*` |
+| `Installer/FreeLLM-Installer.iss` | Скрипт Inno Setup 6 |
+| `build-and-run.bat` | Локальная сборка + запуск |
+
+Репозиторий: https://github.com/GrapeGG-developer/FreeLLM
 
 ## CI — автоматическая сборка при push
 
-Срабатывает на push и pull request в `main`/`master`:
-1. `dotnet restore` → `dotnet build -c Release`
-2. `dotnet publish -r win-x64 --self-contained false -p:PublishSingleFile=true`
-3. Артефакт `FreeLLM-win-x64` (14 дней) — скачать на странице запуска workflow.
+При push или pull request в `main`/`master` workflow выполняет:
+1. `dotnet restore FreeLLM.csproj`
+2. `dotnet build FreeLLM.csproj -c Release --no-restore`
+3. `dotnet publish FreeLLM.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true`
+4. Загружает артефакт `FreeLLM-win-x64` (14 дней) — `bin/Release/net8.0-windows/win-x64/publish/FreeLLM.exe`.
 
 ## Публикация release
 
-1. Обновите `<Version>` в `FreeLLM.csproj` (например `2.0.1`)
-2. Создайте тег и запушьте его:
+1. Обновите `<Version>` в `FreeLLM.csproj` и `MyAppVersion` в `Installer/FreeLLM-Installer.iss` (например, `1.1.0.0`).
+2. Закоммитьте изменения и создайте тег:
    ```bash
-   git tag v2.0.1
-   git push origin v2.0.1
+   git tag v1.1.0
+   git push origin v1.1.0
    ```
-3. `release.yml` соберёт **self-contained single-file** exe и создаст GitHub Release
-   с автогенерированными release notes.
+3. `release.yml` на `windows-latest`:
+   - собирает проект;
+   - публикует self-contained single-file `FreeLLM.exe`;
+   - устанавливает Inno Setup через Chocolatey и собирает `Installer/FreeLLM-1.0.0.0-Setup.exe`;
+   - создаёт GitHub Release с автоматическими release notes и прикрепляет `dist/FreeLLM.exe` и установщик.
 
-Self-contained означает: .NET на целевой машине не нужен, `FreeLLM.exe` запускается как есть.
+Self-contained сборка включает .NET Runtime: пользователю не нужно устанавливать .NET отдельно, достаточно одного `FreeLLM.exe`.
 
-## Деплой на целевую машину (Windows 10/11 x64)
+## Установка на целевой машине (Windows 10/11 x64)
 
 ### A. Из GitHub Release (рекомендуется)
+
 ```bash
-gh release download v2.0.1 -R <org>/<repo> --dir C:\apps\FreeLLM
+gh release download v1.0.0 -R GrapeGG-developer/FreeLLM --dir C:\apps\FreeLLM
 C:\apps\FreeLLM\FreeLLM.exe
 ```
 
-### B. Из CI-артефакта (framework-dependent — нужен .NET 8 Desktop Runtime)
-Скачайте `FreeLLM-win-x64` со страницы Actions → Run → Artifacts.
+Или скачайте вручную: https://github.com/GrapeGG-developer/FreeLLM/releases/latest
+
+### B. Из CI-артефакта
+
+Скачайте `FreeLLM-win-x64` в разделе Actions → Run → Artifacts. Это тот же self-contained single-file exe.
 
 ### C. Локально
+
 ```bat
 build-and-run.bat
 ```
 
-## Требования
+Или вручную:
 
-- Framework-dependent exe: **.NET 8 Desktop Runtime** (https://dotnet.microsoft.com/download/dotnet/8.0)
-- Self-contained (release exe): ничего — всё внутри
-- WebView2 Runtime: обычно предустановлен в Windows 10/11; если нет — https://developer.microsoft.com/microsoft-edge/webview2
+```bash
+dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "Installer\FreeLLM-Installer.iss"
+```
 
-## Первый запуск проекта в GitHub
+## Требования на машине пользователя
 
-Папка сейчас не git-репозиторий. Чтобы CI заработал:
+- Windows 10/11 x64
+- `free-llm` CLI в PATH или `C:\npm-global\free-llm.cmd`
+- WebView2 Runtime (обычно уже установлен в Windows 10/11; скачать: https://developer.microsoft.com/microsoft-edge/webview2)
+- .NET Runtime не требуется (release exe — self-contained)
+
+## Первый пуш в GitHub
 
 ```bash
 cd G:\Projects\Orca\Main\FreeLLM
-git init
-git add .github DEPLOY.md FreeLLM.csproj Program.cs Config.cs WayUI app.manifest *.md *.png *.way *.bat
-git commit -m "Add CI/CD workflows and deploy instructions"
-git remote add origin <URL вашего репозитория>
+git remote add origin https://github.com/GrapeGG-developer/FreeLLM.git
 git push -u origin main
+git tag v1.0.0
+git push origin v1.0.0
 ```
 
-`bin/` и `obj/` в коммит не включайте — при желании добавьте `.gitignore`
-(`dotnet new gitignore` создаст подходящий).
+`bin/` и `obj/` в `.gitignore` — они не коммитятся.
 
 ## Секреты
 
-Ничего настраивать не нужно: релизный workflow использует встроенный
-`GITHUB_TOKEN` с `permissions: contents: write`.
+Релизный workflow использует автоматически предоставленный `GITHUB_TOKEN` с `permissions: contents: write`. Дополнительные секреты не нужны.

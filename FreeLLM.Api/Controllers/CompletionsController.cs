@@ -28,13 +28,17 @@ public class CompletionsController : ControllerBase
     {
         if (!await _processManager.IsServerRunningAsync())
         {
+            _logger.LogWarning("Запрос completion отклонён: free-llm не запущен (модель {Model})", request.Model);
             return BadRequest(new { error = "free-llm server is not running" });
         }
 
         try
         {
+            _logger.LogInformation("Запрос completion: модель {Model}, длина промпта {Length}",
+                request.Model, request.Prompt?.Length ?? 0);
             // For now, return a mock response
             // In a real implementation, this would call free-llm API
+            var prompt = request.Prompt ?? string.Empty;
             var response = new CompletionResponse
             {
                 Id = $"cmpl-{Guid.NewGuid().ToString().Substring(0, 8)}",
@@ -51,9 +55,9 @@ public class CompletionsController : ControllerBase
                 },
                 Usage = new CompletionResponse.CompletionUsage
                 {
-                    PromptTokens = request.Prompt.Length,
+                    PromptTokens = prompt.Length,
                     CompletionTokens = 10,
-                    TotalTokens = request.Prompt.Length + 10
+                    TotalTokens = prompt.Length + 10
                 }
             };
 

@@ -38,6 +38,18 @@ public class StatusHub : Hub
     }
 
     /// <summary>
+    /// Broadcast a log line to all connected dashboard clients.
+    /// </summary>
+    public static async Task BroadcastLog(IHubContext<StatusHub> hub, string message)
+    {
+        try
+        {
+            await hub.Clients.All.SendAsync("LogMessage", message);
+        }
+        catch { }
+    }
+
+    /// <summary>
     /// Get connection count
     /// </summary>
     public static int GetConnectionCount() => _connections.Count;

@@ -35,9 +35,11 @@ public class ProcessController : ControllerBase
     [HttpPost("start")]
     public async Task<IActionResult> Start()
     {
-        _logger.LogInformation("Starting free-llm process");
+        _logger.LogInformation("Запрос: запуск free-llm");
         var success = await _processManager.StartAsync();
-        return success ? Ok(new { message = "Process started successfully" }) : BadRequest(new { error = "Failed to start process" });
+        if (success) return Ok(new { message = "Процесс запущен" });
+        _logger.LogWarning("Не удалось запустить free-llm");
+        return BadRequest(new { error = "Не удалось запустить процесс" });
     }
 
     /// <summary>
@@ -46,9 +48,9 @@ public class ProcessController : ControllerBase
     [HttpPost("stop")]
     public IActionResult Stop()
     {
-        _logger.LogInformation("Stopping free-llm process");
+        _logger.LogInformation("Запрос: остановка free-llm");
         _processManager.StopProcess();
-        return Ok(new { message = "Process stopped successfully" });
+        return Ok(new { message = "Процесс остановлен" });
     }
 
     /// <summary>
@@ -57,8 +59,10 @@ public class ProcessController : ControllerBase
     [HttpPost("restart")]
     public async Task<IActionResult> Restart()
     {
-        _logger.LogInformation("Restarting free-llm process");
+        _logger.LogInformation("Запрос: перезапуск free-llm");
         var success = await _processManager.RestartAsync();
-        return success ? Ok(new { message = "Process restarted successfully" }) : BadRequest(new { error = "Failed to restart process" });
+        if (success) return Ok(new { message = "Процесс перезапущен" });
+        _logger.LogWarning("Не удалось перезапустить free-llm");
+        return BadRequest(new { error = "Не удалось перезапустить процесс" });
     }
 }

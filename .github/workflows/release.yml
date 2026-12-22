@@ -22,8 +22,27 @@ jobs:
       - name: Build
         run: dotnet build FreeLLM.csproj -c Release
 
-      - name: Publish single-file
-        run: dotnet publish FreeLLM.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o dist
+      - name: Publish self-contained single-file exe
+        run: dotnet publish FreeLLM.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+
+      - name: Stage release exe
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item "bin/Release/net8.0-windows/win-x64/publish/FreeLLM.exe" "dist/FreeLLM.exe" -Force
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found at $iscc" }
+          echo "ISCC=$iscc" >> $env:GITHUB_ENV
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          & "$env:ISCC" "Installer\FreeLLM-Installer.iss"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -31,6 +50,7 @@ jobs:
           tag_name: ${{ github.ref_name }}
           files: |
             dist/FreeLLM.exe
+            Installer/FreeLLM-1.0.0.0-Setup.exe
           draft: false
           prerelease: false
           generate_release_notes: true

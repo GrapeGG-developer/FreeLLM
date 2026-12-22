@@ -7,7 +7,8 @@
 - **Процессор**: 2 ядра
 - **Оперативная память**: 4 GB
 - **Место на диске**: 500 MB
-- **.NET 8 Runtime**: Обязательно
+- **WebView2 Runtime**: требуется для вкладки «Дашборд» (ставится автоматически)
+- **.NET 8 Runtime**: не требуется для release-сборки `FreeLLM.exe` (self-contained)
 
 ### Рекомендуемые
 - **ОС**: Windows 11 (64-bit)
@@ -18,7 +19,9 @@
 
 ## Пошаговая установка
 
-### Шаг 1: Установка .NET 8 Runtime
+### Шаг 1: .NET 8 Runtime (только для сборки из исходников)
+
+Release-версия `FreeLLM.exe` является self-contained single-file сборкой — отдельный .NET Runtime не нужен. Установите .NET 8 SDK, только если собираете приложение самостоятельно.
 
 1. Перейдите на официальную страницу: https://dotnet.microsoft.com/download/dotnet/8.0
 2. Скачайте **Runtime** (для пользователей) или **SDK** (для разработчиков)
@@ -57,15 +60,15 @@ free-llm --version
 
 #### Для пользователей
 
-1. Скачайте последнюю версию с официального сайта
-2. Распакуйте архив в удобное место (например, `C:\Program Files\FreeLLM\`)
+1. Скачайте последнюю версию со страницы релизов: https://github.com/GrapeGG-developer/FreeLLM/releases/latest
+2. Используйте portable `FreeLLM.exe` или установщик `FreeLLM-1.0.0.0-Setup.exe`
 3. Запустите `FreeLLM.exe`
 
 #### Для разработчиков
 
 1. Клонируйте репозиторий:
 ```bash
-git clone <url-репозитория>
+git clone https://github.com/GrapeGG-developer/FreeLLM.git
 cd FreeLLM
 ```
 
@@ -106,8 +109,8 @@ dotnet run
 Чтобы FreeLLM запускался вместе с Windows:
 
 1. Откройте приложение
-2. Перейдите на плитку **Settings**
-3. Включите **"Start with Windows"**
+2. Перейдите на вкладку **О Free-LLM**
+3. Включите автозапуск с Windows
 4. Приложение будет запускаться в скрытом режиме
 
 ## Настройка конфигурации

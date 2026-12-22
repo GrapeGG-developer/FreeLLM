@@ -16,7 +16,7 @@ internal sealed class TerminalBuffer
     public int Cols { get; private set; }
     public int Rows { get; private set; }
 
-    private Cell[,] _cells;
+    private Cell[,] _cells = new Cell[0, 0];
     private int _cx, _cy;
     private Color _fg = DefaultFg, _bg = DefaultBg;
     private bool _bold;
@@ -214,6 +214,19 @@ internal sealed class TerminalBuffer
     public Cell[] GetRow(int y)
     {
         lock(_sync){var r=new Cell[Cols];for(int x=0;x<Cols;x++)r[x]=_cells[y,x];return r;}
+    }
+
+    /// <summary>Copy the visible buffer into a reusable destination array under one lock.</summary>
+    public void CopyTo(Cell[,] dst, int rows, int cols)
+    {
+        lock (_sync)
+        {
+            int rmax = Math.Min(rows, Math.Min(Rows, dst.GetLength(0)));
+            int cmax = Math.Min(cols, Math.Min(Cols, dst.GetLength(1)));
+            for (int y = 0; y < rmax; y++)
+                for (int x = 0; x < cmax; x++)
+                    dst[y, x] = _cells[y, x];
+        }
     }
 
     private static Color[] BuildPalette()

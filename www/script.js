@@ -1,229 +1,410 @@
-// API endpoint configuration
-const API_BASE_URL = 'http://localhost:5000/api'; // Default endpoint
+/* ══════════════════════════════════════════════
+   FreeLLM Dashboard — Client Script
+   ══════════════════════════════════════════════ */
 
-// DOM elements
-const navButtons = document.querySelectorAll('.nav-btn');
-const tabContents = document.querySelectorAll('.tab-content');
-const promptTextarea = document.getElementById('prompt');
-const modelSelect = document.getElementById('model-select');
-const sendRequestBtn = document.getElementById('send-request');
-const modelsGrid = document.querySelector('.models-grid');
-const requestsList = document.querySelector('.requests-list');
-const logsContent = document.getElementById('logs-content');
+// ── Config ──
+const API_BASE = '';  // Relative — served from same origin
+const POLL_INTERVAL = 3000;
 
-// Initialize the dashboard
-document.addEventListener('DOMContentLoaded', async () => {
-    setupNavigation();
-    await loadModels();
-    await loadLogs();
-    setupRequestForm();
+// ── State ──
+let requestCount = 0;
+let pollTimer = null;
+let logs = [];
+
+// ══════════════════════════════════════════════
+//  TAB SWITCHING
+// ══════════════════════════════════════════════
+
+let activeTab = 'overview';
+let tabAnimating = false;
+
+function switchTab(tab, btn) {
+    if (tab === activeTab || tabAnimating) return;
+    const target = document.getElementById(`tab-${tab}`);
+    const current = document.getElementById(`tab-${activeTab}`);
+    if (!target) return;
+
+    // Update nav
+    document.querySelectorAll('.nav-item').forEach(b => b.classList.remove('active'));
+    if (btn) btn.classList.add('active');
+
+    const reducedMotion = window.matchMedia &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    const showTarget = () => {
+        activeTab = tab;
+        document.querySelectorAll('.tab-content').forEach(c => {
+            c.classList.remove('active', 'leaving');
+        });
+        target.classList.add('active');
+        tabAnimating = false;
+        const main = target.closest('.main');
+        if (main) main.scrollTop = 0;
+    };
+
+    if (reducedMotion || !current) {
+        showTarget();
+        return;
+    }
+
+    tabAnimating = true;
+    current.classList.remove('active');
+    current.classList.add('leaving');
+    // Let the leave animation play briefly, then cross-fade to the new tab.
+    setTimeout(showTarget, 180);
+}
+
+document.querySelectorAll('.nav-item').forEach(btn => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab, btn));
 });
 
-// Navigation setup
-function setupNavigation() {
-    navButtons.forEach(button => {
-        button.addEventListener('click', () => {
-            const targetTab = button.dataset.tab;
+// ══════════════════════════════════════════════
+//  SERVER STATUS
+// ══════════════════════════════════════════════
 
-            // Update active states
-            navButtons.forEach(btn => btn.classList.remove('active'));
-            tabContents.forEach(content => content.classList.remove('active'));
-
-            button.classList.add('active');
-            document.getElementById(targetTab).classList.add('active');
-        });
-    });
+async function fetchHealth() {
+    try {
+        const res = await fetch(`${API_BASE}/api/health`);
+        if (!res.ok) throw new Error('Health check failed');
+        const data = await res.json();
+        return data;
+    } catch {
+        return null;
+    }
 }
 
-// Load available models
+async function fetchProcessStatus() {
+    try {
+        const res = await fetch(`${API_BASE}/api/process`);
+        if (!res.ok) throw new Error('Process status failed');
+        const data = await res.json();
+        return data;
+    } catch {
+        return null;
+    }
+}
+
+async function updateOverview() {
+    const health = await fetchHealth();
+    const process = await fetchProcessStatus();
+
+    const dot = document.getElementById('statusDot');
+    const statusText = document.getElementById('statusText');
+    const serverStatus = document.getElementById('statServerStatus');
+    const uptime = document.getElementById('statUptime');
+    const lastUpdate = document.getElementById('lastUpdate');
+
+    if (health && health.ok) {
+        dot.className = 'status-dot online';
+        statusText.textContent = 'Онлайн';
+        serverStatus.textContent = 'Работает';
+        serverStatus.style.color = 'var(--ok)';
+
+        if (process && process.uptime) {
+            uptime.textContent = formatUptime(process.uptime);
+        }
+    } else {
+        dot.className = 'status-dot offline';
+        statusText.textContent = 'Не в сети';
+        serverStatus.textContent = 'Остановлен';
+        serverStatus.style.color = 'var(--error)';
+        uptime.textContent = '—';
+    }
+
+    if (lastUpdate) {
+        lastUpdate.textContent = `Обновлено: ${new Date().toLocaleTimeString('ru-RU')}`;
+    }
+}
+
+// ══════════════════════════════════════════════
+//  MODELS
+// ══════════════════════════════════════════════
+
 async function loadModels() {
+    const grid = document.getElementById('modelsGrid');
+    if (!grid) return;
+
     try {
-        const response = await fetch(`${API_BASE_URL}/models`);
-        const models = await response.json();
+        const res = await fetch(`${API_BASE}/api/models`);
+        if (!res.ok) throw new Error('Failed to load models');
+        const data = await res.json();
+        const models = data.data || [];
 
-        modelsGrid.innerHTML = '';
-        modelSelect.innerHTML = '<option value="">Выберите модель</option>';
+        // Update stat
+        const statModels = document.getElementById('statModels');
+        if (statModels) statModels.textContent = models.length;
 
-        models.forEach(model => {
-            // Add to model grid
-            const modelCard = createModelCard(model);
-            modelsGrid.appendChild(modelCard);
+        if (models.length === 0) {
+            grid.innerHTML = `
+                <div class="empty-state" style="grid-column: 1/-1">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="48" height="48">
+                        <path d="M12 2L2 7l10 5 10-5-10-5z"/>
+                        <path d="M2 17l10 5 10-5"/>
+                        <path d="M2 12l10 5 10-5"/>
+                    </svg>
+                    <p>Модели не найдены</p>
+                </div>`;
+            return;
+        }
 
-            // Add to select dropdown
-            const option = document.createElement('option');
-            option.value = model.id;
-            option.textContent = model.name;
-            modelSelect.appendChild(option);
-        });
-    } catch (error) {
-        console.error('Error loading models:', error);
-        showError('Не удалось загрузить модели');
+        grid.innerHTML = models.map(m => `
+            <div class="model-card">
+                <div class="model-name">${escapeHtml(m.name || m.id)}</div>
+                <div class="model-id">${escapeHtml(m.id)}</div>
+                <div class="model-desc">${escapeHtml(m.description || 'Нет описания')}</div>
+                <div class="model-meta">
+                    <span class="model-owner">
+                        <span class="model-owner-dot"></span>
+                        ${escapeHtml(m.owned_by || 'неизвестно')}
+                    </span>
+                    <span>${m.created ? new Date(m.created).toLocaleDateString('ru-RU') : ''}</span>
+                </div>
+            </div>
+        `).join('');
+
+        addLog('ok', `Загружено ${models.length} моделей`);
+    } catch (err) {
+        grid.innerHTML = `
+            <div class="empty-state" style="grid-column: 1/-1">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="48" height="48">
+                    <path d="M12 2L2 7l10 5 10-5-10-5z"/>
+                    <path d="M2 17l10 5 10-5"/>
+                    <path d="M2 12l10 5 10-5"/>
+                </svg>
+                <p>Не удалось загрузить модели</p>
+            </div>`;
+        addLog('error', `Ошибка загрузки моделей: ${err.message}`);
     }
 }
 
-// Create model card element
-function createModelCard(model) {
-    const card = document.createElement('div');
-    card.className = 'model-card';
+// ══════════════════════════════════════════════
+//  REQUESTS
+// ══════════════════════════════════════════════
 
-    card.innerHTML = `
-        <h3>${model.name}</h3>
-        <p><strong>ID:</strong> ${model.id}</p>
-        <p><strong>Размер:</strong> ${model.size || 'N/A'}</p>
-        <p><strong>Описание:</strong> ${model.description || 'Нет описания'}</p>
+function addRequestEntry(model, prompt, tokens, status) {
+    const tbody = document.getElementById('requestsBody');
+    if (!tbody) return;
+
+    // Remove empty row
+    const emptyRow = tbody.querySelector('.empty-row');
+    if (emptyRow) emptyRow.remove();
+
+    requestCount++;
+    const counter = document.getElementById('requestCounter');
+    if (counter) counter.textContent = `${requestCount} запросов`;
+
+    const statRequests = document.getElementById('statRequests');
+    if (statRequests) statRequests.textContent = requestCount;
+
+    const time = new Date().toLocaleTimeString('ru-RU');
+    const statusClass = status === 'ok' ? 'ok' : status === 'error' ? 'error' : 'pending';
+    const statusLabel = status === 'ok' ? '✓ OK' : status === 'error' ? '✗ Ошибка' : '◷ Ожидание';
+
+    const row = document.createElement('tr');
+    row.innerHTML = `
+        <td>${time}</td>
+        <td>${escapeHtml(model)}</td>
+        <td class="request-prompt" title="${escapeHtml(prompt)}">${escapeHtml(prompt)}</td>
+        <td>${tokens || '—'}</td>
+        <td><span class="request-status ${statusClass}">${statusLabel}</span></td>
     `;
 
-    return card;
-}
+    // Insert at top
+    tbody.insertBefore(row, tbody.firstChild);
 
-// Setup request form
-function setupRequestForm() {
-    sendRequestBtn.addEventListener('click', sendRequest);
-
-    // Add keyboard shortcut (Ctrl+Enter) to send request
-    promptTextarea.addEventListener('keydown', (e) => {
-        if (e.ctrlKey && e.key === 'Enter') {
-            sendRequest();
-        }
-    });
-}
-
-// Send request to API
-async function sendRequest() {
-    const prompt = promptTextarea.value.trim();
-    const modelId = modelSelect.value;
-
-    if (!prompt) {
-        showError('Пожалуйста, введите ваш запрос');
-        return;
+    // Keep max 100 rows
+    while (tbody.children.length > 100) {
+        tbody.removeChild(tbody.lastChild);
     }
 
-    if (!modelId) {
-        showError('Пожалуйста, выберите модель');
-        return;
+    addLog('info', `Запрос: ${model} — ${statusLabel}`);
+}
+
+// ══════════════════════════════════════════════
+//  LOGS
+// ══════════════════════════════════════════════
+
+function addLog(level, message) {
+    const container = document.getElementById('logsContainer');
+    if (!container) return;
+
+    const time = new Date().toLocaleTimeString('ru-RU');
+    const levelLabel = level.toUpperCase();
+
+    const line = document.createElement('div');
+    line.className = 'log-line';
+    line.innerHTML = `
+        <span class="log-time">${time}</span>
+        <span class="log-level ${level}">${levelLabel}</span>
+        <span class="log-message">${escapeHtml(message)}</span>
+    `;
+
+    container.appendChild(line);
+
+    // Auto-scroll
+    container.scrollTop = container.scrollHeight;
+
+    // Keep max 500 lines
+    while (container.children.length > 500) {
+        container.removeChild(container.firstChild);
     }
+}
 
-    // Disable button and show loading
-    sendRequestBtn.disabled = true;
-    sendRequestBtn.textContent = 'Отправка...';
+// ══════════════════════════════════════════════
+//  PROCESS CONTROL
+// ══════════════════════════════════════════════
 
+async function controlProcess(action) {
     try {
-        const response = await fetch(`${API_BASE_URL}/generate`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-                prompt: prompt,
-                model_id: modelId
-            })
-        });
+        const url = action === 'start' ? `${API_BASE}/api/process/start`
+                 : action === 'stop' ? `${API_BASE}/api/process/stop`
+                 : `${API_BASE}/api/process/restart`;
 
-        const data = await response.json();
+        const res = await fetch(url, { method: 'POST' });
+        const data = await res.json();
+        const actionLabel = action === 'start' ? 'Запуск'
+                          : action === 'stop' ? 'Остановка'
+                          : 'Перезапуск';
 
-        if (response.ok) {
-            // Add to requests list
-            addRequestToHistory(prompt, data.response);
-            clearForm();
-            showSuccess('Запрос успешно обработан');
+        if (res.ok) {
+            addLog('ok', `${actionLabel}: ${data.message || 'Успешно'}`);
+            setTimeout(updateOverview, 1000);
         } else {
-            showError(data.error || 'Ошибка при обработке запроса');
+            addLog('error', `${actionLabel}: ${data.error || 'Ошибка'}`);
         }
-    } catch (error) {
-        console.error('Error sending request:', error);
-        showError('Не удалось отправить запрос. Проверьте подключение к серверу.');
-    } finally {
-        // Re-enable button
-        sendRequestBtn.disabled = false;
-        sendRequestBtn.textContent = 'Отправить';
+    } catch (err) {
+        const actionLabel = action === 'start' ? 'Запуск'
+                          : action === 'stop' ? 'Остановка'
+                          : 'Перезапуск';
+        addLog('error', `${actionLabel}: ${err.message}`);
     }
 }
 
-// Add request to history
-function addRequestToHistory(prompt, response) {
-    const requestItem = document.createElement('div');
-    requestItem.className = 'request-item';
+// ══════════════════════════════════════════════
+//  SIGNALR (real-time updates)
+// ══════════════════════════════════════════════
 
-    const timestamp = new Date().toLocaleString('ru-RU');
+function initSignalR() {
+    // Check if signalr is available (it may not be if loaded from file://)
+    if (typeof signalR === 'undefined') {
+        addLog('warn', 'SignalR не загружен — использование polling');
+        startPolling();
+        return;
+    }
 
-    requestItem.innerHTML = `
-        <h4>Запрос к ${modelSelect.options[modelSelect.selectedIndex].text}</h4>
-        <div class="timestamp">${timestamp}</div>
-        <div><strong>Запрос:</strong></div>
-        <div style="margin: 10px 0; padding: 10px; background: #f8f9fa; border-radius: 5px;">${prompt}</div>
-        <div><strong>Ответ:</strong></div>
-        <div class="response">${response}</div>
-    `;
-
-    requestsList.insertBefore(requestItem, requestsList.firstChild);
-}
-
-// Clear form
-function clearForm() {
-    promptTextarea.value = '';
-    modelSelect.value = '';
-}
-
-// Show success message
-function showSuccess(message) {
-    const toast = createToast(message, 'success');
-    document.body.appendChild(toast);
-    setTimeout(() => toast.remove(), 3000);
-}
-
-// Show error message
-function showError(message) {
-    const toast = createToast(message, 'error');
-    document.body.appendChild(toast);
-    setTimeout(() => toast.remove(), 5000);
-}
-
-// Create toast notification
-function createToast(message, type) {
-    const toast = document.createElement('div');
-    toast.className = `toast toast-${type}`;
-    toast.textContent = message;
-    toast.style.cssText = `
-        position: fixed;
-        top: 20px;
-        right: 20px;
-        padding: 15px 25px;
-        border-radius: 5px;
-        color: white;
-        font-weight: 500;
-        z-index: 1000;
-        animation: slideIn 0.3s ease;
-        background: ${type === 'success' ? '#4caf50' : '#f44336'};
-    `;
-
-    // Add animation styles
-    const style = document.createElement('style');
-    style.textContent = `
-        @keyframes slideIn {
-            from { transform: translateX(100%); opacity: 0; }
-            to { transform: translateX(0); opacity: 1; }
-        }
-    `;
-    document.head.appendChild(style);
-
-    return toast;
-}
-
-// Load logs
-async function loadLogs() {
     try {
-        const response = await fetch(`${API_BASE_URL}/logs`);
-        const logs = await response.text();
+        const connection = new signalR.HubConnectionBuilder()
+            .withUrl(`${API_BASE}/statusHub`)
+            .withAutomaticReconnect()
+            .build();
 
-        logsContent.textContent = logs || 'Нет доступных логов';
+        connection.on('StatusUpdate', (status) => {
+            const statusLabel = status.status === 'running' ? 'работает'
+                              : status.status === 'offline' ? 'остановлен'
+                              : status.status;
+            addLog('info', `Статус: ${statusLabel} (PID: ${status.processId || '—'})`);
+            updateOverview();
+        });
 
-        // Auto-scroll to bottom
-        logsContent.scrollTop = logsContent.scrollHeight;
-    } catch (error) {
-        console.error('Error loading logs:', error);
-        logsContent.textContent = 'Не удалось загрузить логи';
+        connection.on('LogMessage', (message) => {
+            addLog('info', message);
+        });
+
+        connection.start()
+            .then(() => {
+                addLog('ok', 'SignalR подключён');
+            })
+            .catch(err => {
+                addLog('warn', `SignalR ошибка: ${err.message}. Переключение на polling.`);
+                startPolling();
+            });
+    } catch (err) {
+        addLog('warn', `SignalR инициализация: ${err.message}. Переключение на polling.`);
+        startPolling();
     }
 }
 
-// Periodically refresh logs
-setInterval(loadLogs, 5000); // Refresh every 5 seconds
+// ══════════════════════════════════════════════
+//  POLLING FALLBACK
+// ══════════════════════════════════════════════
+
+function startPolling() {
+    if (pollTimer) return;
+    pollTimer = setInterval(async () => {
+        await updateOverview();
+    }, POLL_INTERVAL);
+}
+
+// ══════════════════════════════════════════════
+//  UTILS
+// ══════════════════════════════════════════════
+
+function escapeHtml(text) {
+    if (!text) return '';
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+}
+
+function formatUptime(seconds) {
+    const s = Math.floor(seconds);
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = s % 60;
+    if (h > 0) return `${h}ч ${m}м ${sec}с`;
+    if (m > 0) return `${m}м ${sec}с`;
+    return `${sec}с`;
+}
+
+// ══════════════════════════════════════════════
+//  EVENT LISTENERS
+// ══════════════════════════════════════════════
+
+document.addEventListener('DOMContentLoaded', () => {
+    // Process control buttons
+    const btnStart = document.getElementById('btnStart');
+    const btnRestart = document.getElementById('btnRestart');
+    const btnStop = document.getElementById('btnStop');
+    const btnRefreshModels = document.getElementById('btnRefreshModels');
+    const btnClearRequests = document.getElementById('btnClearRequests');
+    const btnClearLogs = document.getElementById('btnClearLogs');
+
+    if (btnStart) btnStart.addEventListener('click', () => controlProcess('start'));
+    if (btnRestart) btnRestart.addEventListener('click', () => controlProcess('restart'));
+    if (btnStop) btnStop.addEventListener('click', () => controlProcess('stop'));
+    if (btnRefreshModels) btnRefreshModels.addEventListener('click', loadModels);
+
+    if (btnClearRequests) btnClearRequests.addEventListener('click', () => {
+        const tbody = document.getElementById('requestsBody');
+        if (tbody) {
+            tbody.innerHTML = `
+                <tr class="empty-row">
+                    <td colspan="5">
+                        <div class="empty-state">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="48" height="48">
+                                <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+                            </svg>
+                            <p>Запросы будут отображаться здесь</p>
+                        </div>
+                    </td>
+                </tr>`;
+        }
+        requestCount = 0;
+        const counter = document.getElementById('requestCounter');
+        if (counter) counter.textContent = '0 запросов';
+        const statRequests = document.getElementById('statRequests');
+        if (statRequests) statRequests.textContent = '0';
+        addLog('info', 'Список запросов очищен');
+    });
+
+    if (btnClearLogs) btnClearLogs.addEventListener('click', () => {
+        const container = document.getElementById('logsContainer');
+        if (container) container.innerHTML = '';
+        addLog('info', 'Логи очищены');
+    });
+
+    // Initial load
+    updateOverview();
+    loadModels();
+    initSignalR();
+});

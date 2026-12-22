@@ -1,0 +1,17 @@
+# Build outputs
+bin/
+obj/
+FreeLLM.Api/bin/
+FreeLLM.Api/obj/
+Installer/*.exe
+*.user
+*.suo
+.vs/
+
+# Duplicate/unused local UI stacks (excluded from compilation)
+Cord/
+WayStructure/
+Design/
+
+# Local logs / temp
+*.log

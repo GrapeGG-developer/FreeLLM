@@ -17,16 +17,28 @@ internal static class Program
         using var mutex = new System.Threading.Mutex(true, MutexName, out bool isFirst);
         if (!isFirst)
         {
-            MessageBox.Show(
-                "FreeLLM уже запущен — иконка в системном трее.",
-                "FreeLLM",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Information);
+            if (!startHidden)
+            {
+                MessageBox.Show(
+                    "FreeLLM уже запущен — иконка в системном трее.",
+                    "FreeLLM",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+            }
             return;
         }
 
         Application.EnableVisualStyles();
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += (s, e) => LogCrash("UI thread", e.Exception);
+        AppDomain.CurrentDomain.UnhandledException += (s, e) =>
+            LogCrash("AppDomain", e.ExceptionObject as Exception);
+        TaskScheduler.UnobservedTaskException += (s, e) =>
+        {
+            LogCrash("Task", e.Exception);
+            e.SetObserved();
+        };
 
         try
         {
@@ -34,13 +46,27 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            var log = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "FreeLLM-crash.log");
-            System.IO.File.WriteAllText(log, $"{ex}\n\n{ex.StackTrace}");
-            MessageBox.Show(
-                $"FreeLLM crashed:\n\n{ex.Message}\n\nFull log: {log}",
-                "FreeLLM Error",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Error);
+            LogCrash("Startup", ex);
+            if (!startHidden)
+            {
+                var log = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "FreeLLM-crash.log");
+                MessageBox.Show(
+                    $"Ошибка FreeLLM:\n\n{ex.Message}\n\nПодробности: {log}",
+                    "FreeLLM — ошибка",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+            }
         }
+    }
+
+    private static void LogCrash(string source, Exception? ex)
+    {
+        try
+        {
+            var log = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "FreeLLM-crash.log");
+            var text = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] [{source}]\r\n{ex}\r\n\r\n";
+            System.IO.File.AppendAllText(log, text);
+        }
+        catch { }
     }
 }

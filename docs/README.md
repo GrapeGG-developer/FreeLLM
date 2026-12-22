@@ -2,41 +2,44 @@
 
 ## Описание
 
-FreeLLM Dashboard — это легковесное приложение для управления локальным LLM (Large Language Model) интерфейсом. Приложение предоставляет удобный Metro/Windows 8 стиль интерфейс с плитками для взаимодействия с FreeLLM сервером.
+FreeLLM Dashboard — лёгкое приложение для управления локальным LLM-сервером. Интерфейс выполнен в стиле Metro/Windows 8: сверху расположена компактная панель разделов, а всё остальное пространство занимает содержимое выбранной вкладки.
 
-## Особенности
+Репозиторий: https://github.com/GrapeGG-developer/FreeLLM
 
-### 🎨 Metro UI
-- Полностью переработанный интерфейс в стиле Metro/Windows 8
-- Крупные квадратные плитки (200x200px)
-- Минимальный дизайн с акцентом на контент
+## Возможности
+
+### Интерфейс
+- Верхние вкладки **Терминал**, **Дашборд** и **О Free-LLM**
+- При запуске открывается **Терминал**
+- Плавная анимация переключения страниц
+- Цветное подчёркивание активной вкладки: оранжевое у терминала, четырёхцветное Google-у подчёркивание у дашборда, сине-голубой градиент у страницы «О программе»
 - Полноэкранный режим (F11 для переключения)
 
-### 🖥️ Функциональность
-- **Terminal** - Терминал для просмотра логов командной строки
-- **Dashboard** - Веб-интерфейс FreeLLM в встроенном браузере
-- **Settings** - Настройки автозапуска и конфигурации
-- **About** - Информация о приложении
+### Разделы
+- **Терминал** — вывод сервера `free-llm` (stdout/stderr) в реальном времени; собственные диагностические сообщения приложения не выводятся. При наличии новой версии на GitHub здесь появляется уведомление «Доступна новая версия: vX.Y.Z».
+- **Дашборд** — веб-интерфейс FreeLLM во встроенном WebView2.
+- **О Free-LLM** — версия, логотипы, настройки автозапуска и ручная кнопка «Проверить обновления».
 
-### 🔧 Автоматизация
-- Автоматический запуск и перезапуск FreeLLM сервера
-- Мониторинг состояния сервера
+### Автоматизация
+- Автоматический запуск и перезапуск сервера `free-llm`
+- Тихая фоновая проверка обновлений при запуске (без лишних сообщений, если версия актуальна)
 - Системный трей с контекстным меню
 - Автозапуск при старте Windows
 
 ## Требования
 
-- Windows 10 или новее
-- .NET 8 Runtime
-- Установленный FreeLLM (в PATH или в C:\npm-global)
-- WebView2 (устанавливается автоматически при первом запуске)
+- Windows 10 или новее (64-bit)
+- Установленный `free-llm` (в PATH или в `C:\npm-global\free-llm.cmd`)
+- WebView2 Runtime (устанавливается автоматически при первом запуске)
+- Для сборки из исходников: .NET 8 SDK
+
+Release-версия `FreeLLM.exe` является self-contained single-file сборкой и не требует отдельной установки .NET Runtime.
 
 ## Установка
 
-1. Скачайте последнюю версию FreeLLM Dashboard
-2. Распакуйте архив в удобное место
-3. Запустите `FreeLLM.exe`
-4. При первом запуске приложение автоматически найдет FreeLLM
+1. Скачайте `FreeLLM.exe` или установщик `FreeLLM-1.0.0.0-Setup.exe` со страницы релизов: https://github.com/GrapeGG-developer/FreeLLM/releases/latest
+2. Запустите `FreeLLM.exe` (или установите через Setup)
+3. При первом запуске приложение автоматически найдёт `free-llm` и запустит сервер
 
 ## Конфигурация
 
@@ -50,44 +53,46 @@ FreeLLM Dashboard — это легковесное приложение для 
 ```
 
 Приложение автоматически определяет:
-- Путь к free-llm через `where.exe`
+- Путь к `free-llm` через `where.exe`
 - Альтернативный путь: `C:\npm-global\free-llm.cmd`
 
 ## Горячие клавиши
 
-- **F11** - Переключение полноэкранного режима
-- **Drag** - Перетаскивание окна (когда не в полноэкранном режиме)
+- **F11** — переключение полноэкранного режима
+- **Drag** — перетаскивание окна (когда не в полноэкранном режиме)
 
 ## Системный трей
 
 Приложение сворачивается в системный трей:
-- Двойной клик - показать окно
-- Правый клик - контекстное меню:
-  - Show window - показать окно
-  - Open dashboard - открыть веб-интерфейс
-  - Restart free-llm - перезапустить сервер
-  - Start with Windows - автозапуск Windows
-  - Exit - выход из приложения
+- Двойной клик — показать окно
+- Правый клик — контекстное меню:
+  - Show window — показать окно
+  - Open dashboard — открыть веб-интерфейс
+  - Restart free-llm — перезапустить сервер
+  - Start with Windows — автозапуск Windows
+  - Exit — выход из приложения
 
 ## Сборка из исходного кода
 
-1. Убедитесь, что у вас установлен .NET 8 SDK
-2. Клонируйте репозиторий
-3. Запустите скрипт сборки:
-
-```batch
-build-and-run.bat
-```
-
-Или вручную:
+1. Убедитесь, что установлен .NET 8 SDK
+2. Клонируйте репозиторий:
+   ```bash
+   git clone https://github.com/GrapeGG-developer/FreeLLM.git
+   cd FreeLLM
+   ```
+3. Соберите и опубликуйте self-contained single-file exe:
 
 ```bash
-dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o bin\Release\net8.0-windows\win-x64
+dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
 ```
 
-## Лицензия
+Готовый файл: `bin\Release\net8.0-windows\win-x64\publish\FreeLLM.exe`.
 
-© 2024 GrapeScript
+Или запустите `build-and-run.bat`. Для сборки установщика требуется Inno Setup 6:
+
+```bash
+iscc "Installer\FreeLLM-Installer.iss"
+```
 
 ## Технические детали
 
@@ -96,30 +101,38 @@ dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=
 Приложение построено на основе:
 - .NET 8 Windows Forms
 - WebView2 для встраивания веб-интерфейса
-- WayUI - кастомный UI фреймворк в стиле Metro
-- Процессы для управления FreeLLM сервером
+- WayUI (WayPalette, MetroWindow, MetroCaptionBar, MetroContentHost) — кастомный UI в стиле Metro
+- Процессы для управления сервером `free-llm`
 
 ### Структура проекта
 
 ```
 FreeLLM/
-├── FreeLLM.csproj      - Конфигурация проекта
-├── Program.cs          - Точка входа
-├── Config.cs           - Конфигурация и обнаружение FreeLLM
-├── WayUI/              - UI компоненты
-│   ├── MetroHost.cs    - Metro UI хост
-│   ├── WayHost.cs      - WayUI хост
-│   ├── MetroTileGrid.cs - Сетка плиток Metro
-│   ├── WayPalette.cs   - Цветовая палитра
-│   ├── TerminalBuffer.cs - Терминальный буфер
+├── FreeLLM.csproj       — конфигурация проекта (single-file, встроенные ресурсы)
+├── Program.cs           — точка входа
+├── Config.cs            — конфигурация, поиск free-llm, URL релизов
+├── WayUI/               — UI-компоненты
+│   ├── MetroHost.cs     — хост приложения, трей, сервер, обновления
+│   ├── MetroWindow.cs   — окно (заголовок + контент)
+│   ├── MetroCaptionBar.cs — верхние вкладки и подчёркивание
+│   ├── MetroContentHost.cs — страницы и анимация перехода
+│   ├── WayPalette.cs    — цветовая палитра
+│   ├── TerminalBuffer.cs — терминальный буфер
 │   └── ...
-├── FreeLLM.way        - Декларативная спецификация UI
-└── docs/               - Документация
+├── www/                 — веб-ассеты
+├── FreeLLM.Api/         — отдельный backend API
+├── Installer/           — скрипт Inno Setup
+├── .github/workflows/   — CI и Release (GitHub Actions)
+└── docs/                — документация
 ```
 
-### API интеграция
+### Проверка обновлений
 
-Приложение взаимодействует с FreeLLM через:
-- HTTP API на порту 4000
-- WebSocket для реального времени
-- Health check endpoint: `/health`
+Обновления проверяются через GitHub Releases API:
+- `https://api.github.com/repos/GrapeGG-developer/FreeLLM/releases/latest`
+- Проверка при запуске выполняется тихо и пишет в терминал только уведомление о новой версии
+- Кнопка «Проверить обновления» на странице «О Free-LLM» показывает результат вручную
+
+## Лицензия
+
+© FreeLLM

@@ -4,7 +4,7 @@ namespace FreeLLM.WayUI;
 
 /// <summary>
 /// WayUI design tokens — true Metro/Windows 8 style: near-black flat
-/// surfaces, no rounded corners, GrapeScript accent terracotta.
+/// surfaces, no rounded corners, terracotta accent.
 /// </summary>
 internal static class WayPalette
 {
@@ -30,7 +30,7 @@ internal static class WayPalette
     public static readonly Color Error = Color.FromArgb(224, 108, 117);
     public static readonly Color Info  = Color.FromArgb(97, 175, 239);
 
-    // ── GrapeScript accent (Metro terracotta) ──
+    // ── Accent (Metro terracotta) ──
     public static readonly Color Accent      = Color.FromArgb(217, 119, 87);
     public static readonly Color AccentSoft  = Color.FromArgb(145, 161, 255);
 

@@ -4,50 +4,37 @@ using System.Windows.Forms;
 namespace FreeLLM.WayUI;
 
 /// <summary>
-/// Metro/Windows 8 style window: normal size, black background,
-/// large tile-based interface with minimal chrome.
+/// Metro/Windows 8 style borderless window: caption bar on top and the
+/// content host filling all remaining space.
 /// </summary>
 internal sealed class MetroWindow : Form
 {
     public readonly MetroCaptionBar Caption;
     public readonly MetroContentHost Content;
-    public readonly MetroBrandingBar Branding;
 
     public MetroWindow()
     {
-        // Metro style: no border, normal window size
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = WayPalette.Surface;
         ForeColor = WayPalette.Text;
+        DoubleBuffered = true;
 
-        // Normal window size (not fullscreen)
-        Width = 1100;
-        Height = 720;
-        MinimumSize = new Size(800, 500);
+        Width = 1160;
+        Height = 760;
+        MinimumSize = new Size(900, 560);
 
-        // Metro caption bar at top
         Caption = new MetroCaptionBar
         {
             Dock = DockStyle.Top,
-            Height = 48
         };
 
-        // Main content area
         Content = new MetroContentHost
         {
             Dock = DockStyle.Fill,
-            BackColor = WayPalette.Surface
+            BackColor = WayPalette.Surface,
         };
 
-        // Metro branding bar at bottom
-        Branding = new MetroBrandingBar
-        {
-            Dock = DockStyle.Bottom,
-            Height = 32
-        };
-
-        Controls.Add(Branding);
         Controls.Add(Content);
         Controls.Add(Caption);
     }
@@ -55,7 +42,7 @@ internal sealed class MetroWindow : Form
     public void RestoreFromTray()
     {
         ShowInTaskbar = true;
-        Show();
+        if (!Visible) Show();
         WindowState = FormWindowState.Normal;
         Activate();
     }
@@ -66,7 +53,6 @@ internal sealed class MetroWindow : Form
         {
             Caption.Dispose();
             Content.Dispose();
-            Branding.Dispose();
         }
         base.Dispose(disposing);
     }

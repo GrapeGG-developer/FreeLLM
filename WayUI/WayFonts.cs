@@ -30,9 +30,9 @@ internal static class WayFonts
         if (_loaded) return;
         _loaded = true;
 
-        _ui = new Font("Segoe UI", 11f, FontStyle.Regular, GraphicsUnit.Pixel);
-        _uiThin = CreateSafeThin(16f);
-        _tile = CreateSafeThin(15f);
+        _ui = new Font("Segoe UI", 14f, FontStyle.Regular, GraphicsUnit.Pixel);
+        _uiThin = CreateSafeThin(18f);
+        _tile = CreateSafeThin(16f);
 
         string face = FontInstalled("Cascadia Mono") ? "Cascadia Mono"
                  : FontInstalled("Cascadia Code") ? "Cascadia Code"

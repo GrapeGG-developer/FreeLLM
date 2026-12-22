@@ -1,8 +1,10 @@
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Net.Http;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -13,8 +15,9 @@ using Microsoft.Win32;
 namespace FreeLLM.WayUI;
 
 /// <summary>
-/// Metro UI host: creates the MetroWindow with large tile-based interface.
-/// True Metro/Windows 8 style with fullscreen feel and minimal chrome.
+/// Application host: borderless Metro window, category navigation on top,
+/// terminal log, embedded WebView2 dashboard, About with integrated
+/// Settings, tray icon, auto-start and server process management.
 /// </summary>
 internal static class MetroHost
 {
@@ -23,7 +26,6 @@ internal static class MetroHost
 
     private static MetroWindow? _window;
     private static MetroContentHost? _content;
-    private static MetroTabControl? _tabControl;
     private static TerminalView? _term;
     private static WebView2? _web;
     private static TerminalBuffer? _buf;
@@ -33,33 +35,66 @@ internal static class MetroHost
     private static bool _quitting;
     private static DateTime _noRestartUntil = DateTime.MinValue;
     private static int _restartCount;
-    private static readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(3) };
+    private static readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(2) };
+    private static bool _pollBusy;
+    private static bool? _lastServerUp;
+    private static string? _updateNotifiedTag;
+    private static bool _webInitStarted;
+    private static bool _webReady;
+    private static bool _startHidden;
+    private static Control? _autoStartBox;
+    private static bool _syncingAutoStart;
+    private static ToolStripMenuItem? _trayAutoItem;
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    private static extern bool DestroyIcon(IntPtr handle);
 
     public static void Run(bool startHidden)
     {
+        _startHidden = startHidden;
+
         _window = new MetroWindow
         {
             Text = "FreeLLM",
             ShowIcon = false,
-            ShowInTaskbar = !startHidden
+            ShowInTaskbar = !startHidden,
         };
 
         _content = _window.Content;
         _term = new TerminalView { Dock = DockStyle.Fill };
-        _buf = new TerminalBuffer(80, 24);
+        _buf = new TerminalBuffer(100, 30);
         _term.Attach(_buf);
-
         _web = new WebView2 { Dock = DockStyle.Fill };
 
-        // Create Metro tab control for Dashboard
-        _tabControl = new MetroTabControl
-        {
-            Dock = DockStyle.Top,
-            Height = 48
-        };
+        // Category pages: Terminal (default), Dashboard, About (with Settings inside).
+        _content.AddPage(MetroCaptionBar.CategoryTerminal, _term);
 
-        // Create Metro tiles
-        CreateMetroTiles();
+        var dashboardPanel = new Panel
+        {
+            Dock = DockStyle.Fill,
+            BackColor = WayPalette.Surface,
+        };
+        dashboardPanel.Controls.Add(_web);
+        _web.Dock = DockStyle.Fill;
+        _content.AddPage(MetroCaptionBar.CategoryDashboard, dashboardPanel);
+
+        _content.AddPage(MetroCaptionBar.CategoryAbout, CreateAboutPanel());
+
+        // Caption categories <-> content pages.
+        _window.Caption.CategorySelected += category => _content.ShowCategory(category);
+        _content.CategoryChanged += category => _window!.Caption.SetActiveCategory(category);
+
+        // Start on the Terminal page (no tile home / no duplicated navigation).
+        _content.ShowCategory(MetroCaptionBar.CategoryTerminal);
+
+        _window.Caption.Minimize = MinimizeToTray;
+        _window.Caption.Close = QuitApp;
+
+        _window.Shown += (s, e) => InitWebViewOnce();
+        _window.VisibleChanged += (s, e) =>
+        {
+            if (_window.Visible && !_startHidden) InitWebViewOnce();
+        };
 
         _tray = new NotifyIcon
         {
@@ -75,346 +110,337 @@ internal static class MetroHost
             if (e.CloseReason == CloseReason.UserClosing && !_quitting)
             {
                 e.Cancel = true;
-                _window!.Hide();
-                _window.ShowInTaskbar = false;
-                _tray?.ShowBalloonTip(700, "FreeLLM", "Still running in the tray.", ToolTipIcon.Info);
+                MinimizeToTray();
+                _tray?.ShowBalloonTip(700, "FreeLLM", "Приложение свёрнуто в системный трей.", ToolTipIcon.Info);
             }
         };
 
-        _window.Caption.Minimize = () =>
+        if (startHidden)
         {
-            _window!.Hide();
+            _window.Hide();
             _window.ShowInTaskbar = false;
-        };
-        _window.Caption.Close = () => QuitApp();
-
-        if (!startHidden)
-        {
-            StartServer();
-            InitWebView();
         }
 
-        _poll = new System.Windows.Forms.Timer { Interval = 3000 };
-        _poll.Tick += async (s, e) => await PollAsync();
+        StartServer(showErrors: !startHidden);
+
+        _poll = new System.Windows.Forms.Timer { Interval = 2500 };
+        _poll.Tick += async (s, e) =>
+        {
+            if (_quitting) return;
+            try { await PollAsync(); }
+            catch { }
+        };
         _poll.Start();
+
+        // Silent background update check: only reports a newer version to the terminal.
+        _ = CheckForUpdatesOnStartupAsync();
 
         Application.Run(_window);
     }
 
-    private static void CreateMetroTiles()
-    {
-        if (_content == null || _tabControl == null) return;
-
-        // Load icons
-        var terminalIcon = LoadIcon("terminal-icon.png") ?? SystemIcons.Application;
-        var dashboardIcon = LoadIcon("dashboard-icon.png") ?? SystemIcons.Information;
-        var settingsIcon = LoadIcon("settings-icon.png") ?? SystemIcons.Question;
-        var aboutIcon = LoadIcon("about-icon.png") ?? SystemIcons.WinLogo;
-
-        // Create terminal content
-        _content.AddTile(
-            "Terminal",
-            "Command line interface",
-            terminalIcon,
-            _term
-        );
-
-        // Create dashboard content with tabs
-        var dashboardPanel = new Panel
-        {
-            Dock = DockStyle.Fill,
-            BackColor = WayPalette.Surface
-        };
-        _tabControl.AddTab("Overview", CreateDashboardOverview());
-        _tabControl.AddTab("Logs", CreateDashboardLogs());
-        _tabControl.AddTab("Stats", CreateDashboardStats());
-        dashboardPanel.Controls.Add(_tabControl);
-        dashboardPanel.Controls.Add(_web);
-        _web.Dock = DockStyle.Fill;
-        _tabControl.BringToFront();
-
-        _content.AddTile(
-            "Dashboard",
-            "Web interface",
-            dashboardIcon,
-            dashboardPanel
-        );
-
-        // Create settings tile
-        var settingsPanel = CreateSettingsPanel();
-        _content.AddTile(
-            "Settings",
-            "Configuration and preferences",
-            settingsIcon,
-            settingsPanel
-        );
-
-        // Create about tile
-        var aboutPanel = CreateAboutPanel();
-        _content.AddTile(
-            "About",
-            "About FreeLLM",
-            aboutIcon,
-            aboutPanel
-        );
-    }
-
-    private static Control CreateDashboardOverview()
-    {
-        var panel = new Panel
-        {
-            Dock = DockStyle.Fill,
-            BackColor = WayPalette.Surface
-        };
-
-        var layout = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.TopDown,
-            AutoSize = true,
-            WrapContents = false,
-            Padding = new Padding(40)
-        };
-
-        var titleLabel = new Label
-        {
-            Text = "Dashboard Overview",
-            Font = WayFonts.ThinFont(28f),
-            ForeColor = WayPalette.Text,
-            AutoSize = true,
-            Margin = new Padding(0, 0, 0, 20)
-        };
-        layout.Controls.Add(titleLabel);
-
-        var descLabel = new Label
-        {
-            Text = "Monitor your FreeLLM server status and performance here.",
-            Font = WayFonts.UI,
-            ForeColor = WayPalette.TextSecondary,
-            AutoSize = true,
-            Margin = new Padding(0, 0, 0, 20)
-        };
-        layout.Controls.Add(descLabel);
-
-        panel.Controls.Add(layout);
-        return panel;
-    }
-
-    private static Control CreateDashboardLogs()
-    {
-        var panel = new Panel
-        {
-            Dock = DockStyle.Fill,
-            BackColor = WayPalette.Surface
-        };
-
-        var layout = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.TopDown,
-            AutoSize = true,
-            WrapContents = false,
-            Padding = new Padding(40)
-        };
-
-        var titleLabel = new Label
-        {
-            Text = "Server Logs",
-            Font = WayFonts.ThinFont(28f),
-            ForeColor = WayPalette.Text,
-            AutoSize = true,
-            Margin = new Padding(0, 0, 0, 20)
-        };
-        layout.Controls.Add(titleLabel);
-
-        var descLabel = new Label
-        {
-            Text = "View server logs and activity in real-time.",
-            Font = WayFonts.UI,
-            ForeColor = WayPalette.TextSecondary,
-            AutoSize = true,
-            Margin = new Padding(0, 0, 0, 20)
-        };
-        layout.Controls.Add(descLabel);
-
-        panel.Controls.Add(layout);
-        return panel;
-    }
-
-    private static Control CreateDashboardStats()
-    {
-        var panel = new Panel
-        {
-            Dock = DockStyle.Fill,
-            BackColor = WayPalette.Surface
-        };
-
-        var layout = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.TopDown,
-            AutoSize = true,
-            WrapContents = false,
-            Padding = new Padding(40)
-        };
-
-        var titleLabel = new Label
-        {
-            Text = "Statistics",
-            Font = WayFonts.ThinFont(28f),
-            ForeColor = WayPalette.Text,
-            AutoSize = true,
-            Margin = new Padding(0, 0, 0, 20)
-        };
-        layout.Controls.Add(titleLabel);
-
-        var descLabel = new Label
-        {
-            Text = "Track usage metrics and performance statistics.",
-            Font = WayFonts.UI,
-            ForeColor = WayPalette.TextSecondary,
-            AutoSize = true,
-            Margin = new Padding(0, 0, 0, 20)
-        };
-        layout.Controls.Add(descLabel);
-
-        panel.Controls.Add(layout);
-        return panel;
-    }
-
-    private static Icon? LoadIcon(string iconName)
+    private static string AppVersion()
     {
         try
         {
-            var exeDir = Path.GetDirectoryName(Application.ExecutablePath) ?? ".";
-            var iconPath = Path.Combine(exeDir, iconName);
-            if (File.Exists(iconPath))
-            {
-                return Icon.ExtractAssociatedIcon(iconPath);
-            }
+            return System.Reflection.Assembly.GetExecutingAssembly()
+                .GetName().Version?.ToString() ?? "1.0.0.0";
         }
-        catch { }
-        return null;
+        catch { return "1.0.0.0"; }
     }
 
-    private static Control CreateSettingsPanel()
+    private static void MinimizeToTray()
     {
-        var panel = new Panel
-        {
-            BackColor = WayPalette.Surface,
-            Dock = DockStyle.Fill
-        };
-
-        var layout = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.TopDown,
-            AutoSize = true,
-            WrapContents = false,
-            Padding = new Padding(40)
-        };
-
-        // Title
-        var titleLabel = new Label
-        {
-            Text = "Settings",
-            Font = WayFonts.ThinFont(28f),
-            ForeColor = WayPalette.Text,
-            AutoSize = true,
-            Margin = new Padding(0, 0, 0, 20)
-        };
-        layout.Controls.Add(titleLabel);
-
-        // Autostart setting
-        var autoStartLabel = new Label
-        {
-            Text = "Start with Windows",
-            Font = WayFonts.UI,
-            ForeColor = WayPalette.Text,
-            AutoSize = true,
-            Margin = new Padding(0, 0, 0, 10)
-        };
-        layout.Controls.Add(autoStartLabel);
-
-        var autoStartCheckbox = new CheckBox
-        {
-            Text = "",
-            AutoSize = true,
-            BackColor = WayPalette.Surface,
-            ForeColor = WayPalette.Text,
-            Checked = IsAutoStartEnabled()
-        };
-        autoStartCheckbox.CheckedChanged += (s, e) => ToggleAutoStart(autoStartCheckbox.Checked);
-        layout.Controls.Add(autoStartCheckbox);
-
-        panel.Controls.Add(layout);
-        return panel;
+        if (_window == null) return;
+        _window.Hide();
+        _window.ShowInTaskbar = false;
     }
+
+    // ══════════════════════════════════════════════
+    //  ABOUT + SETTINGS
+    // ══════════════════════════════════════════════
 
     private static Control CreateAboutPanel()
     {
-        var panel = new Panel
-        {
-            BackColor = WayPalette.Surface,
-            Dock = DockStyle.Fill
-        };
-
         var layout = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill,
             FlowDirection = FlowDirection.TopDown,
-            AutoSize = true,
             WrapContents = false,
-            Padding = new Padding(40)
+            AutoScroll = true,
+            BackColor = WayPalette.Surface,
+            Padding = new Padding(32, 24, 32, 24),
         };
+
+        // Top logos: app logo + "POWERED BY WAY UI" engine logo.
+        var logoRow = new FlowLayoutPanel
+        {
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            AutoSize = true,
+            BackColor = WayPalette.Surface,
+            Margin = new Padding(0, 0, 0, 10),
+        };
+
+        var topLogo = new PictureBox
+        {
+            Image = AssetLoader.LoadImage("Logo3.png"),
+            SizeMode = PictureBoxSizeMode.Zoom,
+            Size = new Size(72, 72),
+            BackColor = WayPalette.Surface,
+            Margin = new Padding(0, 6, 18, 0),
+        };
+        logoRow.Controls.Add(topLogo);
+
+        var wayLogo = new PictureBox
+        {
+            Image = AssetLoader.LoadImage("WayUILogo.png"),
+            SizeMode = PictureBoxSizeMode.Zoom,
+            Size = new Size(84, 84),
+            BackColor = WayPalette.Surface,
+            Margin = new Padding(0, 0, 0, 0),
+        };
+        logoRow.Controls.Add(wayLogo);
+
+        layout.Controls.Add(logoRow);
 
         // Title
-        var titleLabel = new Label
+        layout.Controls.Add(new Label
         {
-            Text = "About FreeLLM",
-            Font = WayFonts.ThinFont(28f),
+            Text = "FreeLLM",
+            Font = WayFonts.ThinFont(34f),
             ForeColor = WayPalette.Text,
             AutoSize = true,
-            Margin = new Padding(0, 0, 0, 20)
-        };
-        layout.Controls.Add(titleLabel);
+            Margin = new Padding(0, 0, 0, 2),
+        });
 
         // Version
-        var versionLabel = new Label
+        layout.Controls.Add(new Label
         {
-            Text = "Version 1.0.0",
+            Text = $"Версия {AppVersion()}",
             Font = WayFonts.UI,
             ForeColor = WayPalette.TextSecondary,
             AutoSize = true,
-            Margin = new Padding(0, 0, 0, 20)
-        };
-        layout.Controls.Add(versionLabel);
+            Margin = new Padding(0, 0, 0, 12),
+        });
 
         // Description
-        var descLabel = new Label
+        layout.Controls.Add(new Label
         {
-            Text = "FreeLLM is a lightweight local LLM dashboard interface.",
+            Text = "FreeLLM — лёгкая локальная панель управления LLM.\nПостроено на движке WayUI от GrapeScript.",
             Font = WayFonts.UI,
             ForeColor = WayPalette.TextSecondary,
             AutoSize = true,
-            Margin = new Padding(0, 0, 0, 10)
-        };
-        layout.Controls.Add(descLabel);
+            MaximumSize = new Size(760, 0),
+            Margin = new Padding(0, 0, 0, 16),
+        });
 
-        // Copyright
-        var copyrightLabel = new Label
+        // Separator
+        layout.Controls.Add(new Panel
         {
-            Text = "© 2024 GrapeScript",
+            Width = 620,
+            Height = 1,
+            BackColor = WayPalette.Line,
+            Margin = new Padding(0, 0, 0, 14),
+        });
+
+        // ── Settings section (moved inside About) ──
+        layout.Controls.Add(new Label
+        {
+            Text = "Настройки",
+            Font = WayFonts.ThinFont(24f),
+            ForeColor = WayPalette.Text,
+            AutoSize = true,
+            Margin = new Padding(0, 0, 0, 8),
+        });
+
+        var autoStartCheck = new CheckBox
+        {
+            Text = "Запускать FreeLLM вместе с Windows",
+            Font = WayFonts.UI,
+            ForeColor = WayPalette.Text,
+            BackColor = WayPalette.Surface,
+            AutoSize = true,
+            Checked = IsAutoStartEnabled(),
+            Margin = new Padding(0, 0, 0, 14),
+        };
+        autoStartCheck.CheckedChanged += (s, e) =>
+        {
+            if (_syncingAutoStart) return;
+            if (!SetAutoStart(autoStartCheck.Checked))
+            {
+                _syncingAutoStart = true;
+                autoStartCheck.Checked = IsAutoStartEnabled();
+                _syncingAutoStart = false;
+            }
+            if (_trayAutoItem != null) _trayAutoItem.Checked = IsAutoStartEnabled();
+        };
+        _autoStartBox = autoStartCheck;
+        layout.Controls.Add(autoStartCheck);
+
+        // Update check
+        var updateStatus = new Label
+        {
+            Text = "",
+            Font = WayFonts.UI,
+            ForeColor = WayPalette.TextSecondary,
+            AutoSize = true,
+            MaximumSize = new Size(760, 0),
+            Margin = new Padding(0, 4, 0, 4),
+        };
+
+        var updateBtn = new Button
+        {
+            Text = "Проверить обновления",
+            Font = WayFonts.UI,
+            FlatStyle = FlatStyle.Flat,
+            AutoSize = true,
+            BackColor = WayPalette.Tile,
+            ForeColor = WayPalette.Text,
+            Cursor = Cursors.Hand,
+            Margin = new Padding(0, 0, 0, 6),
+        };
+        updateBtn.FlatAppearance.BorderSize = 0;
+        updateBtn.FlatAppearance.MouseOverBackColor = WayPalette.TileHover;
+        updateBtn.FlatAppearance.MouseDownBackColor = WayPalette.TilePress;
+        updateBtn.Click += async (s, e) => await CheckForUpdatesAsync(updateBtn, updateStatus);
+        layout.Controls.Add(updateBtn);
+        layout.Controls.Add(updateStatus);
+
+        // Copyright with the current year
+        layout.Controls.Add(new Label
+        {
+            Text = $"© {DateTime.Now.Year} GrapeScript",
             Font = WayFonts.UI,
             ForeColor = WayPalette.TextMuted,
             AutoSize = true,
-            Margin = new Padding(0, 0, 0, 20)
-        };
-        layout.Controls.Add(copyrightLabel);
+            Margin = new Padding(0, 12, 0, 16),
+        });
 
-        panel.Controls.Add(layout);
-        return panel;
+        // Bottom logo: Logo2.png
+        var bottomLogo = new PictureBox
+        {
+            Image = AssetLoader.LoadImage("Logo2.png"),
+            SizeMode = PictureBoxSizeMode.Zoom,
+            Size = new Size(190, 90),
+            BackColor = WayPalette.Surface,
+            Margin = new Padding(0, 0, 0, 0),
+        };
+        layout.Controls.Add(bottomLogo);
+
+        return layout;
     }
+
+    /// <summary>Silent startup check: writes to the terminal only when a newer version exists.</summary>
+    private static async Task CheckForUpdatesOnStartupAsync()
+    {
+        try
+        {
+            await Task.Delay(1800);
+            var (tag, _) = await FetchLatestReleaseAsync();
+            if (string.IsNullOrWhiteSpace(tag)) return;
+
+            if (IsNewerVersion(tag, AppVersion()))
+                NotifyUpdateAvailable(tag);
+        }
+        catch { }
+    }
+
+    /// <summary>Manual check from the About page (button + status label).</summary>
+    private static async Task CheckForUpdatesAsync(Button btn, Label statusLabel)
+    {
+        btn.Enabled = false;
+        var oldText = btn.Text;
+        btn.Text = "Проверяем…";
+        statusLabel.ForeColor = WayPalette.TextSecondary;
+        statusLabel.Text = "Запрос к GitHub Releases…";
+
+        var (tag, error) = await FetchLatestReleaseAsync();
+
+        if (!string.IsNullOrWhiteSpace(tag))
+        {
+            if (IsNewerVersion(tag, AppVersion()))
+            {
+                statusLabel.ForeColor = WayPalette.Warn;
+                statusLabel.Text = $"Доступна новая версия: {tag}";
+                NotifyUpdateAvailable(tag);
+                MessageBox.Show(
+                    $"Доступна новая версия: {tag}\n\nСкачайте её с GitHub Releases.",
+                    "FreeLLM — Обновление",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+            }
+            else
+            {
+                statusLabel.ForeColor = WayPalette.Ok;
+                statusLabel.Text = "Установлена последняя версия";
+            }
+        }
+        else
+        {
+            statusLabel.ForeColor = WayPalette.Error;
+            statusLabel.Text = error == null
+                ? "Не удалось проверить обновления"
+                : $"Не удалось проверить обновления ({error})";
+        }
+
+        btn.Text = oldText;
+        btn.Enabled = true;
+    }
+
+    /// <summary>
+    /// Fetch the latest release tag from GitHub. Returns (tag, null) on success
+    /// or (null, error) on HTTP/network failure. Never throws.
+    /// </summary>
+    private static async Task<(string? tag, string? error)> FetchLatestReleaseAsync()
+    {
+        try
+        {
+            using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+            client.DefaultRequestHeaders.UserAgent.Add(
+                new System.Net.Http.Headers.ProductInfoHeaderValue("FreeLLM", AppVersion()));
+            using var response = await client.GetAsync(Config.GitHubReleasesApiUrl);
+
+            if (!response.IsSuccessStatusCode)
+                return (null, $"HTTP {(int)response.StatusCode}");
+
+            var content = await response.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(content);
+            var tagName = doc.RootElement.TryGetProperty("tag_name", out var tagEl)
+                ? tagEl.GetString() ?? "" : "";
+            if (string.IsNullOrWhiteSpace(tagName))
+                return (null, "нет тега релиза");
+            return (tagName, null);
+        }
+        catch (Exception ex)
+        {
+            var msg = ex is TaskCanceledException ? "таймаут" : "нет подключения";
+            return (null, msg);
+        }
+    }
+
+    private static void NotifyUpdateAvailable(string tag)
+    {
+        if (string.Equals(_updateNotifiedTag, tag, StringComparison.OrdinalIgnoreCase)) return;
+        _updateNotifiedTag = tag;
+        AppendTerminal($"Доступна новая версия: {tag}\r\n");
+    }
+
+    private static bool IsNewerVersion(string latest, string current)
+    {
+        static Version Parse(string s)
+        {
+            var clean = s.Trim().TrimStart('v', 'V');
+            int dash = clean.IndexOf('-');
+            if (dash >= 0) clean = clean.Substring(0, dash);
+            if (!Version.TryParse(clean, out var v)) return new Version(0, 0);
+            return new Version(v.Major, v.Minor, Math.Max(v.Build, 0), Math.Max(v.Revision, 0));
+        }
+        return Parse(latest) > Parse(current);
+    }
+
+    // ══════════════════════════════════════════════
+    //  AUTO-START
+    // ══════════════════════════════════════════════
 
     private static bool IsAutoStartEnabled()
     {
@@ -426,7 +452,7 @@ internal static class MetroHost
         catch { return false; }
     }
 
-    private static void ToggleAutoStart(bool enabled)
+    private static bool SetAutoStart(bool enabled)
     {
         try
         {
@@ -436,11 +462,13 @@ internal static class MetroHost
                 k.SetValue(RunValue, $"\"{Application.ExecutablePath}\" --hidden");
             else
                 k.DeleteValue(RunValue, false);
+            return true;
         }
         catch (Exception ex)
         {
-            MessageBox.Show("Could not change autostart.\n\n" + ex.Message,
+            MessageBox.Show("Не удалось изменить автозапуск.\n\n" + ex.Message,
                 "FreeLLM", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return false;
         }
     }
 
@@ -457,74 +485,121 @@ internal static class MetroHost
             Renderer = new DarkRenderer(),
         };
 
-        menu.Items.Add("Show window", null, (s, e) => _window!.RestoreFromTray());
+        menu.Items.Add("Показать окно", null, (s, e) => _window!.RestoreFromTray());
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Open dashboard", null, (s, e) => OpenExternal(Config.DashboardUrl));
-        menu.Items.Add("Restart free-llm", null, (s, e) => RestartServer());
+        menu.Items.Add("Открыть дашборд", null, (s, e) => OpenExternal(Config.DashboardUrl));
+        menu.Items.Add("Перезапустить free-llm", null, (s, e) => _ = RestartServerAsync());
         menu.Items.Add(new ToolStripSeparator());
-        var miAuto = new ToolStripMenuItem("Start with Windows", null, (s, e) =>
-        {
-            ToggleAutoStart(!miAuto.Checked);
-        })
+
+        var miAuto = new ToolStripMenuItem("Автозапуск с Windows")
         {
             CheckOnClick = false,
+            Checked = IsAutoStartEnabled(),
         };
+        miAuto.Click += (s, e) =>
+        {
+            bool newState = !IsAutoStartEnabled();
+            SetAutoStart(newState);
+            miAuto.Checked = IsAutoStartEnabled();
+            SyncAutoStartBox();
+        };
+        _trayAutoItem = miAuto;
         menu.Items.Add(miAuto);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Exit", null, (s, e) => QuitApp());
+        menu.Items.Add("Выход", null, (s, e) => QuitApp());
+
+        menu.Opening += (s, e) =>
+        {
+            miAuto.Checked = IsAutoStartEnabled();
+        };
 
         return menu;
+    }
+
+    private static void SyncAutoStartBox()
+    {
+        if (_autoStartBox is CheckBox cb)
+        {
+            _syncingAutoStart = true;
+            cb.Checked = IsAutoStartEnabled();
+            _syncingAutoStart = false;
+        }
     }
 
     private static Icon CreateTrayIcon()
     {
         try
         {
-            var exeDir = Path.GetDirectoryName(Application.ExecutablePath) ?? ".";
-            var logoPath = Path.Combine(exeDir, "Logo.png");
-            if (File.Exists(logoPath))
+            var srcImg = AssetLoader.LoadImage("Logo3.png");
+            if (srcImg != null)
             {
-                using var srcImg = Image.FromFile(logoPath);
-                using var trayBmp = new Bitmap(32, 32, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-                using var trayG = Graphics.FromImage(trayBmp);
-                trayG.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                trayG.DrawImage(srcImg, 0, 0, 32, 32);
-                IntPtr trayH = trayBmp.GetHicon();
-                var trayIcon = Icon.FromHandle(trayH);
-                return (Icon)trayIcon.Clone();
+                using var trayBmp = new Bitmap(32, 32, PixelFormat.Format32bppArgb);
+                using (var trayG = Graphics.FromImage(trayBmp))
+                {
+                    trayG.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    trayG.DrawImage(srcImg, 0, 0, 32, 32);
+                }
+                IntPtr h = trayBmp.GetHicon();
+                try
+                {
+                    using var temp = Icon.FromHandle(h);
+                    return (Icon)temp.Clone();
+                }
+                finally
+                {
+                    DestroyIcon(h);
+                }
             }
         }
         catch { }
 
         // Fallback: draw "F"
-        using var fallbackBmp = new Bitmap(32, 32, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-        using var fallbackG = Graphics.FromImage(fallbackBmp);
-        fallbackG.SmoothingMode = SmoothingMode.AntiAlias;
-        using var fp = new GraphicsPath();
-        int fr = 8;
-        fp.AddArc(0, 0, fr, fr, 180, 90);
-        fp.AddArc(32 - fr, 0, fr, fr, 270, 90);
-        fp.AddArc(32 - fr, 32 - fr, fr, fr, 0, 90);
-        fp.AddArc(0, 32 - fr, fr, fr, 90, 90);
-        fp.CloseFigure();
-        using var fg = new LinearGradientBrush(new Rectangle(0, 0, 32, 32),
-            WayPalette.Accent, WayPalette.AccentSoft, 45f);
-        fallbackG.FillPath(fg, fp);
-        using var ff = new Font("Segoe UI", 15f, FontStyle.Bold);
-        using var fb = new SolidBrush(Color.White);
-        fallbackG.DrawString("F", ff, fb, 10.5f, 2.5f);
+        using var fallbackBmp = new Bitmap(32, 32, PixelFormat.Format32bppArgb);
+        using (var fallbackG = Graphics.FromImage(fallbackBmp))
+        {
+            fallbackG.SmoothingMode = SmoothingMode.AntiAlias;
+            using var fg = new LinearGradientBrush(new Rectangle(0, 0, 32, 32),
+                WayPalette.Accent, WayPalette.AccentSoft, 45f);
+            fallbackG.FillRectangle(fg, 0, 0, 32, 32);
+            using var ff = new Font("Segoe UI", 15f, FontStyle.Bold);
+            using var fb = new SolidBrush(Color.White);
+            fallbackG.DrawString("F", ff, fb, 10.5f, 2.5f);
+        }
         IntPtr fh = fallbackBmp.GetHicon();
-        var fi = Icon.FromHandle(fh);
-        return (Icon)fi.Clone();
+        try
+        {
+            using var fi = Icon.FromHandle(fh);
+            return (Icon)fi.Clone();
+        }
+        finally
+        {
+            DestroyIcon(fh);
+        }
+    }
+
+    // ══════════════════════════════════════════════
+    //  LOGGING
+    // ══════════════════════════════════════════════
+
+    /// <summary>
+    /// Writes a line to the terminal view. Used only for free-llm server
+    /// stdout/stderr and for the "new version available" notification.
+    /// </summary>
+    private static void AppendTerminal(string text)
+    {
+        var buf = _buf;
+        if (buf == null) return;
+        buf.Feed(text.Replace("\r", ""));
+        _term?.OnDataReceived();
     }
 
     // ══════════════════════════════════════════════
     //  SERVER
     // ══════════════════════════════════════════════
 
-    private static void StartServer()
+    private static void StartServer(bool showErrors = true)
     {
-        if (_process != null && !_process.HasExited) return;
+        if (_process != null && !HasExitedSafe(_process)) return;
         if (DateTime.UtcNow < _noRestartUntil) return;
 
         StopServer(silent: true);
@@ -534,9 +609,12 @@ internal static class MetroHost
             var cmdPath = Config.FreeLlmPath;
             if (cmdPath == null)
             {
-                _content?.Status.SetError("free-llm not found");
-                MessageBox.Show("Could not find free-llm.\n\nMake sure it's installed and available in PATH or C:\\npm-global.",
-                    "FreeLLM", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (showErrors)
+                {
+                    MessageBox.Show(
+                        "Не удалось найти free-llm.\n\nУбедитесь, что он установлен и доступен в PATH или C:\\npm-global.",
+                        "FreeLLM", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
                 return;
             }
 
@@ -553,49 +631,35 @@ internal static class MetroHost
                 StandardErrorEncoding = System.Text.Encoding.UTF8,
             };
 
-            _process = new Process { StartInfo = psi, EnableRaisingEvents = true };
-            _process.OutputDataReceived += (o, ev) =>
+            var proc = new Process { StartInfo = psi };
+            proc.OutputDataReceived += (o, ev) =>
             {
-                if (ev.Data != null)
-                {
-                    var line = ev.Data.Replace("\r", "") + "\r\n";
-                    _buf?.Feed(line);
-                    _term?.OnDataReceived();
-                }
+                if (ev.Data != null) AppendTerminal("[free-llm] " + ev.Data + "\r\n");
             };
-            _process.ErrorDataReceived += (o, ev) =>
+            proc.ErrorDataReceived += (o, ev) =>
             {
-                if (ev.Data != null)
-                {
-                    var line = ev.Data.Replace("\r", "") + "\r\n";
-                    _buf?.Feed(line);
-                    _term?.OnDataReceived();
-                }
-            };
-            _process.Exited += (o, e) =>
-            {
-                _buf?.Feed("\r\n[launcher] free-llm process exited.\r\n");
-                _term?.OnDataReceived();
+                if (ev.Data != null) AppendTerminal("[ошибка] " + ev.Data + "\r\n");
             };
 
-            _process.Start();
-            _process.BeginOutputReadLine();
-            _process.BeginErrorReadLine();
-
-            _buf?.Feed($"\r\n[launcher] Starting: free-llm start\r\n");
-            _buf?.Feed($"[launcher] Command: {cmdPath}\r\n");
-            _buf?.Feed($"[launcher] Working dir: {Config.WorkDir}\r\n");
-            _buf?.Feed($"[launcher] Dashboard: {Config.DashboardUrl}\r\n\r\n");
-            _term?.OnDataReceived();
-
-            _content?.Status.SetStarting();
+            _process = proc;
+            proc.Start();
+            proc.BeginOutputReadLine();
+            proc.BeginErrorReadLine();
         }
         catch (Exception ex)
         {
-            _content?.Status.SetError(ex.Message);
-            _buf?.Feed($"\r\n[launcher] Error: {ex.Message}\r\n");
-            _term?.OnDataReceived();
+            if (showErrors)
+            {
+                MessageBox.Show("Ошибка запуска free-llm:\n\n" + ex.Message,
+                    "FreeLLM", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
+    }
+
+    private static bool HasExitedSafe(Process p)
+    {
+        try { return p.HasExited; }
+        catch { return true; }
     }
 
     private static void StopServer(bool silent = false)
@@ -603,40 +667,39 @@ internal static class MetroHost
         if (!silent) _noRestartUntil = DateTime.UtcNow.AddSeconds(3);
         var p = _process;
         _process = null;
+        if (p == null) return;
+
+        // Kill the whole process tree without blocking the UI thread.
         try
         {
-            if (p != null && !p.HasExited)
-            {
-                try
-                {
-                    var kill = new ProcessStartInfo("taskkill.exe", $"/PID {p.Id} /T /F")
-                    { UseShellExecute = false, CreateNoWindow = true };
-                    using (var kp = Process.Start(kill)!) kp.WaitForExit(2000);
-                }
-                catch { p.Kill(); }
-            }
+            if (!HasExitedSafe(p)) p.Kill(entireProcessTree: true);
         }
         catch { }
+        try { p.Dispose(); } catch { }
     }
 
-    private static void RestartServer()
+    private static async Task RestartServerAsync()
     {
         StopServer(silent: true);
         _noRestartUntil = DateTime.MinValue;
         _restartCount = 0;
-        _buf?.Feed("\r\n[launcher] Restarting free-llm…\r\n");
-        _term?.OnDataReceived();
-        Task.Delay(1000).ContinueWith(_ =>
-        {
-            _window?.BeginInvoke(new Action(StartServer));
-        });
+        _lastServerUp = null;
+        await Task.Delay(800);
+        if (!_quitting) StartServer(showErrors: false);
     }
 
     // ══════════════════════════════════════════════
     //  WEBVIEW
     // ══════════════════════════════════════════════
 
-    private static async void InitWebView()
+    private static void InitWebViewOnce()
+    {
+        if (_webInitStarted || _quitting) return;
+        _webInitStarted = true;
+        _ = InitWebViewAsync();
+    }
+
+    private static async Task InitWebViewAsync()
     {
         try
         {
@@ -647,12 +710,24 @@ internal static class MetroHost
             s.AreDevToolsEnabled = false;
             s.IsStatusBarEnabled = false;
             s.IsBuiltInErrorPageEnabled = true;
-            _web.CoreWebView2.Navigate(Config.DashboardUrl);
+            _webReady = true;
+            if (_lastServerUp == true) NavigateToDashboard();
         }
-        catch (Exception ex)
+        catch { }
+    }
+
+    private static void NavigateToDashboard()
+    {
+        try
         {
-            _content?.Status.SetError("WebView2: " + ex.Message);
+            var core = _web?.CoreWebView2;
+            if (core == null || !_webReady) return;
+            var target = Config.DashboardUrl.TrimEnd('/');
+            var current = core.Source?.TrimEnd('/') ?? "";
+            if (!current.StartsWith(target, StringComparison.OrdinalIgnoreCase))
+                core.Navigate(target);
         }
+        catch { }
     }
 
     private static string BrowserDataDir() =>
@@ -661,69 +736,82 @@ internal static class MetroHost
             "FreeLLM", "WebView2");
 
     // ══════════════════════════════════════════════
-    //  POLLING
+    //  POLLING (fully async, never blocks the UI)
     // ══════════════════════════════════════════════
 
     private static async Task PollAsync()
     {
-        bool up = await IsServerRunning();
+        if (_pollBusy || _quitting) return;
+        _pollBusy = true;
+        try
+        {
+            var (up, _) = await ProbeServerAsync();
 
-        if (up)
-        {
-            _content?.Status.SetRunning(Config.DashboardUrl);
-            if (_web?.CoreWebView2 != null)
+            if (up)
             {
-                try
-                {
-                    var response = await _http.GetAsync(Config.HealthUrl);
-                    if (response.IsSuccessStatusCode)
-                    {
-                        var currentUrl = _web.CoreWebView2.Source.ToString();
-                        if (!currentUrl.StartsWith(Config.DashboardUrl))
-                            _web.CoreWebView2.Navigate(Config.DashboardUrl);
-                    }
-                }
-                catch { }
+                if (_lastServerUp != true)
+                    _restartCount = 0;
+                NavigateToDashboard();
             }
-        }
-        else
-        {
-            _content?.Status.SetOffline();
-            if (!_quitting && _process != null && _process.HasExited && DateTime.UtcNow >= _noRestartUntil)
+            else
             {
-                if (_restartCount < 5)
+                if (!_quitting && _process != null && HasExitedSafe(_process)
+                    && DateTime.UtcNow >= _noRestartUntil && _restartCount < 5)
                 {
                     _restartCount++;
-                    _buf?.Feed($"\r\n[launcher] free-llm exited — restarting in 2 s… (attempt {_restartCount}/5)\r\n");
-                    _term?.OnDataReceived();
                     await Task.Delay(2000);
-                    if (!_quitting) StartServer();
+                    if (!_quitting && DateTime.UtcNow >= _noRestartUntil)
+                        StartServer(showErrors: false);
                 }
             }
+
+            _lastServerUp = up;
+        }
+        finally
+        {
+            _pollBusy = false;
         }
     }
 
-    private static async Task<bool> IsServerRunning()
+    private static async Task<(bool up, string? error)> ProbeServerAsync()
     {
+        string? error = null;
         try
         {
-            var response = await _http.GetAsync(Config.HealthUrl);
+            using var response = await _http.GetAsync(Config.HealthUrl).ConfigureAwait(false);
             if (response.IsSuccessStatusCode)
             {
-                var content = await response.Content.ReadAsStringAsync();
+                var content = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
                 using var doc = JsonDocument.Parse(content);
-                return doc.RootElement.TryGetProperty("ok", out var ok) && ok.GetBoolean();
+                if (doc.RootElement.TryGetProperty("ok", out var ok) &&
+                    ok.ValueKind == JsonValueKind.True)
+                {
+                    return (true, null);
+                }
+                error = "/health вернул ok=false";
+            }
+            else
+            {
+                error = $"/health вернул HTTP {(int)response.StatusCode}";
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            error = ex is TaskCanceledException ? "таймаут запроса" : ex.Message;
+        }
+
+        // Fallback: check the TCP port.
         try
         {
             using var c = new TcpClient();
-            var t = c.ConnectAsync("127.0.0.1", Config.Port);
-            if (!t.Wait(TimeSpan.FromMilliseconds(500))) return false;
-            return c.Connected;
+            using var cts = new CancellationTokenSource(600);
+            await c.ConnectAsync(Config.Host, Config.Port, cts.Token).ConfigureAwait(false);
+            if (c.Connected)
+                return (true, null);
         }
-        catch { return false; }
+        catch { }
+
+        return (false, error ?? "соединение не установлено");
     }
 
     // ══════════════════════════════════════════════
@@ -732,12 +820,17 @@ internal static class MetroHost
 
     private static void QuitApp()
     {
+        if (_quitting) return;
         _quitting = true;
         _poll?.Stop();
+        _poll?.Dispose();
+        _poll = null;
         StopServer(silent: true);
+        _tray?.Visible = false;
         _tray?.Dispose();
         _tray = null;
-        _http.Dispose();
+        try { _http.Dispose(); } catch { }
+        try { _web?.Dispose(); } catch { }
         _window?.Close();
     }
 
@@ -745,12 +838,6 @@ internal static class MetroHost
     {
         try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); }
         catch { }
-    }
-
-    private static bool IsAutoStart()
-    {
-        using var key = Registry.CurrentUser.OpenSubKey(RunKey);
-        return key?.GetValue(RunValue) != null;
     }
 }
 

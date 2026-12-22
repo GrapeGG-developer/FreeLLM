@@ -9,6 +9,13 @@ namespace FreeLLM;
 /// </summary>
 internal static class Config
 {
+    // Single source of truth for repository / update URLs.
+    public const string GitHubOwner = "GrapeGG-developer";
+    public const string GitHubRepo = "FreeLLM";
+    public static string GitHubRepoUrl => $"https://github.com/{GitHubOwner}/{GitHubRepo}";
+    public static string GitHubReleasesApiUrl => $"https://api.github.com/repos/{GitHubOwner}/{GitHubRepo}/releases/latest";
+    public static string GitHubReleasesUrl => $"{GitHubRepoUrl}/releases/latest";
+
     private static string? _freeLlmPath;
     private static string? _host;
     private static int? _port;
@@ -51,21 +58,25 @@ internal static class Config
 
     private static string? FindFreeLlm()
     {
-        try
+        // Fast path: check PATH directories directly instead of spawning where.exe
+        // (no child process, no blocking wait on the UI thread).
+        var exts = new[] { ".cmd", ".bat", ".exe", "" };
+        var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
+        foreach (var rawDir in pathEnv.Split(System.IO.Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
         {
-            var psi = new ProcessStartInfo("where.exe", "free-llm")
+            var dir = rawDir.Trim().Trim('"');
+            if (dir.Length == 0) continue;
+            foreach (var ext in exts)
             {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-            };
-            using var p = Process.Start(psi)!;
-            p.WaitForExit(3000);
-            var line = p.StandardOutput.ReadLine()?.Trim();
-            if (!string.IsNullOrEmpty(line) && System.IO.File.Exists(line))
-                return line;
+                try
+                {
+                    var candidate = System.IO.Path.Combine(dir, "free-llm" + ext);
+                    if (System.IO.File.Exists(candidate))
+                        return candidate;
+                }
+                catch { }
+            }
         }
-        catch { }
 
         const string fallback = @"C:\npm-global\free-llm.cmd";
         if (System.IO.File.Exists(fallback))
