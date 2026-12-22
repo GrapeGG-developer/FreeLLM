@@ -1,17 +1,33 @@
 # Build outputs
 bin/
+**/bin/
 obj/
-FreeLLM.Api/bin/
-FreeLLM.Api/obj/
+**/obj/
+publish/
+**/publish/
+TestResults/
+
+# Installer artifacts
 Installer/*.exe
+
+# IDE / user files
+.vs/
+**/.vs/
 *.user
 *.suo
-.vs/
+.idea/
 
-# Duplicate/unused local UI stacks (excluded from compilation)
-Cord/
-WayStructure/
-Design/
+# Dependencies / generated web tooling
+node_modules/
+**/node_modules/
 
-# Local logs / temp
+# Local logs / temp / dumps
 *.log
+*.tmp
+*.bak
+*.dmp
+Thumbs.db
+.DS_Store
+
+# Local routing keys (never commit)
+keys.routing.json

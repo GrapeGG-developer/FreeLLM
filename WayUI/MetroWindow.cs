@@ -20,9 +20,9 @@ internal sealed class MetroWindow : Form
         ForeColor = WayPalette.Text;
         DoubleBuffered = true;
 
-        Width = 1160;
-        Height = 760;
-        MinimumSize = new Size(900, 560);
+        Width = 980;
+        Height = 660;
+        MinimumSize = new Size(820, 540);
 
         Caption = new MetroCaptionBar
         {

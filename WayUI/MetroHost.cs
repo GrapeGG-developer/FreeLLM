@@ -171,38 +171,6 @@ internal static class MetroHost
             Padding = new Padding(32, 24, 32, 24),
         };
 
-        // Top logos: app logo + "POWERED BY WAY UI" engine logo.
-        var logoRow = new FlowLayoutPanel
-        {
-            FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false,
-            AutoSize = true,
-            BackColor = WayPalette.Surface,
-            Margin = new Padding(0, 0, 0, 10),
-        };
-
-        var topLogo = new PictureBox
-        {
-            Image = AssetLoader.LoadImage("Logo3.png"),
-            SizeMode = PictureBoxSizeMode.Zoom,
-            Size = new Size(72, 72),
-            BackColor = WayPalette.Surface,
-            Margin = new Padding(0, 6, 18, 0),
-        };
-        logoRow.Controls.Add(topLogo);
-
-        var wayLogo = new PictureBox
-        {
-            Image = AssetLoader.LoadImage("WayUILogo.png"),
-            SizeMode = PictureBoxSizeMode.Zoom,
-            Size = new Size(84, 84),
-            BackColor = WayPalette.Surface,
-            Margin = new Padding(0, 0, 0, 0),
-        };
-        logoRow.Controls.Add(wayLogo);
-
-        layout.Controls.Add(logoRow);
-
         // Title
         layout.Controls.Add(new Label
         {
@@ -230,7 +198,7 @@ internal static class MetroHost
             Font = WayFonts.UI,
             ForeColor = WayPalette.TextSecondary,
             AutoSize = true,
-            MaximumSize = new Size(760, 0),
+            MaximumSize = new Size(720, 0),
             Margin = new Padding(0, 0, 0, 16),
         });
 
@@ -284,7 +252,7 @@ internal static class MetroHost
             Font = WayFonts.UI,
             ForeColor = WayPalette.TextSecondary,
             AutoSize = true,
-            MaximumSize = new Size(760, 0),
+            MaximumSize = new Size(720, 0),
             Margin = new Padding(0, 4, 0, 4),
         };
 
@@ -316,16 +284,39 @@ internal static class MetroHost
             Margin = new Padding(0, 12, 0, 16),
         });
 
-        // Bottom logo: Logo2.png
-        var bottomLogo = new PictureBox
+        // Bottom row: company logo (Logo2.png) next to the WayUI engine logo.
+        var bottomLogos = new FlowLayoutPanel
+        {
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            BackColor = WayPalette.Surface,
+            Margin = new Padding(0, 6, 0, 0),
+        };
+
+        var companyLogo = new PictureBox
         {
             Image = AssetLoader.LoadImage("Logo2.png"),
             SizeMode = PictureBoxSizeMode.Zoom,
-            Size = new Size(190, 90),
+            Size = new Size(196, 92),
+            BackColor = WayPalette.Surface,
+            Margin = new Padding(0, 0, 20, 0),
+        };
+        bottomLogos.Controls.Add(companyLogo);
+
+        // Square 1:1 box with Zoom so the engine mark is never stretched.
+        var wayLogo = new PictureBox
+        {
+            Image = AssetLoader.LoadImage("WayUILogo.png"),
+            SizeMode = PictureBoxSizeMode.Zoom,
+            Size = new Size(92, 92),
             BackColor = WayPalette.Surface,
             Margin = new Padding(0, 0, 0, 0),
         };
-        layout.Controls.Add(bottomLogo);
+        bottomLogos.Controls.Add(wayLogo);
+
+        layout.Controls.Add(bottomLogos);
 
         return layout;
     }
@@ -589,7 +580,7 @@ internal static class MetroHost
     {
         var buf = _buf;
         if (buf == null) return;
-        buf.Feed(text.Replace("\r", ""));
+        buf.Feed(text);
         _term?.OnDataReceived();
     }
 
@@ -630,6 +621,13 @@ internal static class MetroHost
                 StandardOutputEncoding = System.Text.Encoding.UTF8,
                 StandardErrorEncoding = System.Text.Encoding.UTF8,
             };
+
+            // Ask free-llm for clean, plain-text output: no ANSI colours,
+            // progress bars or spinners Re-rendered into the terminal view.
+            psi.Environment["NO_COLOR"] = "1";
+            psi.Environment["FORCE_COLOR"] = "0";
+            psi.Environment["TERM"] = "dumb";
+            psi.Environment["CI"] = "1";
 
             var proc = new Process { StartInfo = psi };
             proc.OutputDataReceived += (o, ev) =>

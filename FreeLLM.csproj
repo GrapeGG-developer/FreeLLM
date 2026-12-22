@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -24,7 +24,7 @@
     <Description>FreeLLM — панель управления локальным LLM на движке WayUI.</Description>
     <Company>FreeLLM</Company>
     <Copyright>Copyright (c) FreeLLM</Copyright>
-    <ApplicationIcon>Logo3.ico</ApplicationIcon>
+    <ApplicationIcon>Design\assets\Logo3.ico</ApplicationIcon>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
@@ -35,50 +35,44 @@
   <ItemGroup>
     <!-- Exclude unused duplicate UI stacks and the separate API project from the main build. -->
     <Compile Remove="FreeLLM.Api/**/*.*" />
-    <Compile Remove="Cord/**/*.cs" />
-    <Compile Remove="WayStructure/**/*.cs" />
-    <Compile Remove="Design/**/*.cs" />
-    <EmbeddedResource Remove="Cord/**/*" />
-    <EmbeddedResource Remove="WayStructure/**/*" />
-    <EmbeddedResource Remove="Design/**/*" />
     <EmbeddedResource Remove="FreeLLM.Api/**/*" />
-    <None Remove="Cord/**/*" />
-    <None Remove="WayStructure/**/*" />
-    <None Remove="Design/**/*" />
     <None Remove="FreeLLM.Api/**/*" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3719.77" />
   </ItemGroup>
 
   <ItemGroup>
     <!-- Embedded UI artwork: loaded at runtime by AssetLoader. -->
-    <EmbeddedResource Include="Logo.png" LogicalName="FreeLLM.Assets.Logo.png" />
-    <EmbeddedResource Include="Logo2.png" LogicalName="FreeLLM.Assets.Logo2.png" />
-    <EmbeddedResource Include="Logo3.png" LogicalName="FreeLLM.Assets.Logo3.png" />
-    <EmbeddedResource Include="Terminal.png" LogicalName="FreeLLM.Assets.Terminal.png" />
-    <EmbeddedResource Include="Dashboard.png" LogicalName="FreeLLM.Assets.Dashboard.png" />
-    <EmbeddedResource Include="About.png" LogicalName="FreeLLM.Assets.About.png" />
-    <EmbeddedResource Include="WayUILogo.png" LogicalName="FreeLLM.Assets.WayUILogo.png" />
+    <EmbeddedResource Include="Design\assets\Logo.png" LogicalName="FreeLLM.Assets.Logo.png" />
+    <EmbeddedResource Include="Design\assets\Logo2.png" LogicalName="FreeLLM.Assets.Logo2.png" />
+    <EmbeddedResource Include="Design\assets\Logo3.png" LogicalName="FreeLLM.Assets.Logo3.png" />
+    <EmbeddedResource Include="Design\assets\Terminal.png" LogicalName="FreeLLM.Assets.Terminal.png" />
+    <EmbeddedResource Include="Design\assets\Dashboard.png" LogicalName="FreeLLM.Assets.Dashboard.png" />
+    <EmbeddedResource Include="Design\assets\About.png" LogicalName="FreeLLM.Assets.About.png" />
+    <EmbeddedResource Include="Design\assets\WayUILogo.png" LogicalName="FreeLLM.Assets.WayUILogo.png" />
     <!-- Embedded dashboard web assets (fallback for the WebView). -->
     <EmbeddedResource Include="www\**\*" LogicalName="FreeLLM.www.%(RecursiveDir)%(Filename)%(Extension)" />
-    <None Update="Logo.png">
+    <None Update="Design\assets\Logo.png">
       <CopyToOutputDirectory>Never</CopyToOutputDirectory>
     </None>
-    <None Update="Logo2.png">
+    <None Update="Design\assets\Logo2.png">
       <CopyToOutputDirectory>Never</CopyToOutputDirectory>
     </None>
-    <None Update="Logo3.png">
+    <None Update="Design\assets\Logo3.png">
       <CopyToOutputDirectory>Never</CopyToOutputDirectory>
     </None>
-    <None Update="Terminal.png">
+    <None Update="Design\assets\Terminal.png">
       <CopyToOutputDirectory>Never</CopyToOutputDirectory>
     </None>
-    <None Update="Dashboard.png">
+    <None Update="Design\assets\Dashboard.png">
       <CopyToOutputDirectory>Never</CopyToOutputDirectory>
     </None>
-    <None Update="About.png">
+    <None Update="Design\assets\About.png">
       <CopyToOutputDirectory>Never</CopyToOutputDirectory>
     </None>
-    <None Update="WayUILogo.png">
+    <None Update="Design\assets\WayUILogo.png">
+      <CopyToOutputDirectory>Never</CopyToOutputDirectory>
+    </None>
+    <None Update="Design\assets\Logo3.ico">
       <CopyToOutputDirectory>Never</CopyToOutputDirectory>
     </None>
   </ItemGroup>

@@ -23,6 +23,27 @@ internal sealed class MetroCaptionBar : Control
     private readonly List<CategoryButton> _categoryButtons = new();
     private readonly int _categoriesStartX;
 
+    // Bright, high-contrast colours for the active-tab accent underlines.
+    private static readonly Color[] AccentPalette =
+    {
+        Color.FromArgb(0xFF, 0x5E, 0x5E), // coral
+        Color.FromArgb(0xFF, 0x8A, 0x3D), // orange
+        Color.FromArgb(0xFF, 0xC8, 0x3D), // amber
+        Color.FromArgb(0xF5, 0xE0, 0x4A), // yellow
+        Color.FromArgb(0x9B, 0xE8, 0x4F), // lime
+        Color.FromArgb(0x4A, 0xDE, 0x80), // green
+        Color.FromArgb(0x2E, 0xD4, 0xBF), // teal
+        Color.FromArgb(0x38, 0xD6, 0xF5), // cyan
+        Color.FromArgb(0x4D, 0xA6, 0xFF), // sky
+        Color.FromArgb(0x5B, 0x8D, 0xFF), // blue
+        Color.FromArgb(0x8B, 0x7C, 0xFF), // indigo
+        Color.FromArgb(0xB8, 0x7C, 0xFF), // violet
+        Color.FromArgb(0xE0, 0x7C, 0xFF), // purple
+        Color.FromArgb(0xFF, 0x6E, 0xD8), // magenta
+        Color.FromArgb(0xFF, 0x8F, 0xB8), // pink
+        Color.FromArgb(0xFF, 0xB4, 0x6E), // peach
+    };
+
     private Point _dragOffset;
     private bool _isDragging;
 
@@ -64,11 +85,20 @@ internal sealed class MetroCaptionBar : Control
                 Location = new Point(x, (Height - 44) / 2),
                 TabStop = false,
             };
-            btn.Click += (s, e) => CategorySelected?.Invoke(btn.CategoryKey);
+            btn.Click += (s, e) =>
+            {
+                // Re-roll all three accents on every tab click; each tab gets
+                // its own distinct colour pair so the active one stands out.
+                RandomizeCategoryColors();
+                CategorySelected?.Invoke(btn.CategoryKey);
+            };
             _categoryButtons.Add(btn);
             Controls.Add(btn);
             x += btn.Width + gap;
         }
+
+        // Initial random accents: three different colours right from startup.
+        RandomizeCategoryColors();
 
         // Caption buttons on the right.
         var btnMin = CreateCaptionButton("—");
@@ -111,6 +141,31 @@ internal sealed class MetroCaptionBar : Control
     {
         foreach (var btn in _categoryButtons)
             btn.SetActive(string.Equals(btn.CategoryKey, category, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// Shuffles the bright palette and gives each category button a unique
+    /// pair of colours (all pairs use different colours across the bar).
+    /// </summary>
+    private void RandomizeCategoryColors()
+    {
+        int tabs = _categoryButtons.Count;
+        if (tabs == 0) return;
+
+        var pool = new List<Color>(AccentPalette);
+        for (int i = pool.Count - 1; i > 0; i--)
+        {
+            int j = Random.Shared.Next(i + 1);
+            (pool[i], pool[j]) = (pool[j], pool[i]);
+        }
+
+        int cursor = 0;
+        foreach (var btn in _categoryButtons)
+        {
+            Color primary = pool[cursor++ % pool.Count];
+            Color secondary = pool[cursor++ % pool.Count];
+            btn.SetAccent(primary, secondary);
+        }
     }
 
     protected override void OnResize(EventArgs e)
@@ -256,6 +311,8 @@ internal sealed class CategoryButton : Control
     private bool _active;
     private bool _hover;
     private bool _pressed;
+    private Color _accentPrimary = WayPalette.Accent;
+    private Color _accentSecondary = WayPalette.AccentSoft;
 
     public string CategoryKey { get; }
 
@@ -286,6 +343,14 @@ internal sealed class CategoryButton : Control
         Invalidate();
     }
 
+    public void SetAccent(Color primary, Color secondary)
+    {
+        if (_accentPrimary == primary && _accentSecondary == secondary) return;
+        _accentPrimary = primary;
+        _accentSecondary = secondary;
+        Invalidate();
+    }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
@@ -293,10 +358,13 @@ internal sealed class CategoryButton : Control
         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
 
-        Color bg = _pressed ? WayPalette.TilePress
-                 : _hover ? WayPalette.TileHover
-                 : _active ? WayPalette.Tile
-                 : WayPalette.Surface;
+        Color bg = _pressed
+            ? (_active ? WayPalette.Blend(WayPalette.TilePress, _accentPrimary, 0.16) : WayPalette.TilePress)
+            : _hover
+                ? (_active ? WayPalette.Blend(WayPalette.TileHover, _accentPrimary, 0.18) : WayPalette.TileHover)
+                : _active
+                    ? WayPalette.Blend(WayPalette.Tile, _accentPrimary, 0.20)
+                    : WayPalette.Surface;
         using (var b = new SolidBrush(bg))
             g.FillRectangle(b, ClientRectangle);
 
@@ -322,10 +390,8 @@ internal sealed class CategoryButton : Control
     }
 
     /// <summary>
-    /// Per-tab active underline:
-    /// Terminal — Claude terracotta orange;
-    /// Dashboard — Google/Antigravity four-colour segmented line;
-    /// About — Codex blue-to-cyan gradient.
+    /// Active-tab underline: a horizontal gradient between the tab's current
+    /// random accent pair. Every click re-rolls a distinct pair per tab.
     /// </summary>
     private void DrawActiveUnderline(Graphics g)
     {
@@ -334,52 +400,12 @@ internal sealed class CategoryButton : Control
         int lineWidth = x1 - x0;
         if (lineWidth <= 2) return;
 
-        const int lineHeight = 3;
+        const int lineHeight = 4;
         int y = Height - lineHeight;
         var rect = new Rectangle(x0, y, lineWidth, lineHeight);
-
-        switch (CategoryKey)
-        {
-            case MetroCaptionBar.CategoryDashboard:
-                {
-                    // Google / Antigravity palette: blue, red, yellow, green.
-                    Color[] colors =
-                    {
-                        Color.FromArgb(0x42, 0x85, 0xF4), // #4285F4
-                        Color.FromArgb(0xEA, 0x43, 0x35), // #EA4335
-                        Color.FromArgb(0xFB, 0xBC, 0x05), // #FBBC05
-                        Color.FromArgb(0x34, 0xA8, 0x53), // #34A853
-                    };
-                    int segments = colors.Length;
-                    int segW = lineWidth / segments;
-                    for (int i = 0; i < segments; i++)
-                    {
-                        int sx = x0 + i * segW;
-                        int sw = i == segments - 1 ? x1 - sx : segW;
-                        using var br = new SolidBrush(colors[i]);
-                        g.FillRectangle(br, sx, y, sw, lineHeight);
-                    }
-                    break;
-                }
-            case MetroCaptionBar.CategoryAbout:
-                {
-                    // Codex palette: blue -> cyan gradient.
-                    using var brush = new LinearGradientBrush(
-                        rect,
-                        Color.FromArgb(0x3B, 0x82, 0xF6), // #3B82F6
-                        Color.FromArgb(0x22, 0xD3, 0xEE), // #22D3EE
-                        LinearGradientMode.Horizontal);
-                    g.FillRectangle(brush, rect);
-                    break;
-                }
-            default:
-                {
-                    // Terminal — Claude terracotta orange.
-                    using var br = new SolidBrush(WayPalette.Accent);
-                    g.FillRectangle(br, rect);
-                    break;
-                }
-        }
+        using var brush = new LinearGradientBrush(
+            rect, _accentPrimary, _accentSecondary, LinearGradientMode.Horizontal);
+        g.FillRectangle(brush, rect);
     }
 
     protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); _hover = true; Invalidate(); }

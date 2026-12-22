@@ -15,6 +15,7 @@ FreeLLM/
 │   ├── TerminalView.cs       # Terminal rendering control
 │   └── AssetLoader.cs        # Embedded image loader
 │
+├── Design/assets/            # Embedded UI artwork (Logo*.png/ico, Terminal/Dashboard/About/WayUILogo)
 ├── www/                      # Web assets embedded into the executable
 ├── FreeLLM.Api/              # Backend API (separate project)
 │   ├── Controllers/          # API endpoints
@@ -27,7 +28,7 @@ FreeLLM/
 ├── Documentation/            # Project documentation
 │   ├── STRUCTURE.md          # This file
 │   └── FREEllm.md            # Application overview
-├── docs/                     # Additional docs (README, API, examples, installation)
+├── docs/                     # Additional docs (README, API, examples, installation, Metro notes)
 ├── .github/workflows/        # CI (ci.yml) and Release (release.yml)
 │
 ├── Config.cs                 # Configuration, free-llm discovery, GitHub URLs
@@ -35,8 +36,6 @@ FreeLLM/
 ├── FreeLLM.csproj            # Main project file
 ├── FreeLLM.way               # Declarative UI reference spec
 ├── app.manifest              # Windows application manifest
-├── Logo.png / Logo2.png / Logo3.png / Logo3.ico / WayUILogo.png
-├── About.png / Dashboard.png / Terminal.png
 └── build-and-run.bat
 ```
 

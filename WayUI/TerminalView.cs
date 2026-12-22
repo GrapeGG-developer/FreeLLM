@@ -15,12 +15,19 @@ namespace FreeLLM.WayUI;
 internal sealed class TerminalView : ScrollableControl
 {
     private TerminalBuffer? _buf;
-    private int _cellW = 8, _cellH = 16;
+    private int _cellW = 9, _cellH = 19;
+    private int _overhangRegular, _overhangBold;
     private const int PadX = 12, PadY = 8;
     private TerminalBuffer.Cell[,] _snapshot = new TerminalBuffer.Cell[0, 0];
     private int _pendingUpdate;
     private readonly Font _font;
     private readonly Font _boldFont;
+    private readonly Dictionary<int, int> _glyphWidths = new();
+
+    private static readonly TextFormatFlags MeasureFlags =
+        TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+    private static readonly TextFormatFlags DrawFlags =
+        TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
 
     public TerminalView()
     {
@@ -60,11 +67,20 @@ internal sealed class TerminalView : ScrollableControl
         Invalidate();
     }
 
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        if (IsHandleCreated) MeasureFont();
+        SyncBufferSize();
+        Invalidate();
+    }
+
     protected override void OnVisibleChanged(EventArgs e)
     {
         base.OnVisibleChanged(e);
         if (Visible)
         {
+            if (IsHandleCreated) MeasureFont();
             SyncBufferSize();
             Invalidate();
         }
@@ -75,10 +91,32 @@ internal sealed class TerminalView : ScrollableControl
 
     private void MeasureFont()
     {
-        var sz = TextRenderer.MeasureText("W", _font, new Size(1000, 1000),
-            TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
-        _cellW = Math.Max(4, sz.Width);
-        _cellH = Math.Max(8, _font.Height);
+        if (!IsHandleCreated) return;
+        using var g = CreateGraphics();
+        var proposed = new Size(8192, 1024);
+
+        // TextRenderer.MeasureText adds the same glyph overhang to every string,
+        // so measuring a single "W" over-reports the advance width (e.g. 18px
+        // instead of the real 9px cell). Use the difference between two runs to
+        // get the exact per-character advance used by TextRenderer.DrawText.
+        var reg16 = TextRenderer.MeasureText(g, new string('M', 16), _font, proposed, MeasureFlags);
+        var reg32 = TextRenderer.MeasureText(g, new string('M', 32), _font, proposed, MeasureFlags);
+        var reg1 = TextRenderer.MeasureText(g, "M", _font, proposed, MeasureFlags);
+        int advR = (reg32.Width - reg16.Width) / 16;
+        if (advR < 1) advR = Math.Max(1, reg16.Width / 16);
+        _overhangRegular = reg1.Width - advR;
+
+        var bold16 = TextRenderer.MeasureText(g, new string('M', 16), _boldFont, proposed, MeasureFlags);
+        var bold32 = TextRenderer.MeasureText(g, new string('M', 32), _boldFont, proposed, MeasureFlags);
+        var bold1 = TextRenderer.MeasureText(g, "M", _boldFont, proposed, MeasureFlags);
+        int advB = (bold32.Width - bold16.Width) / 16;
+        if (advB < 1) advB = Math.Max(1, bold16.Width / 16);
+        _overhangBold = bold1.Width - advB;
+
+        _cellW = Math.Max(1, Math.Max(advR, advB));
+        int h = Math.Max(reg16.Height, bold16.Height);
+        _cellH = Math.Max(8, h);
+        _glyphWidths.Clear();
     }
 
     private void SyncBufferSize()
@@ -87,6 +125,30 @@ internal sealed class TerminalView : ScrollableControl
         // Never collapse the buffer to 2x2 while the page is hidden or not laid out.
         if (Width < 120 || Height < 80) return;
         _buf.Resize(Columns, Rows);
+    }
+
+    private static char Normalize(char c)
+    {
+        if (c == '\0' || c < ' ' || c == '\u007f' || char.IsSurrogate(c)) return ' ';
+        return c;
+    }
+
+    private int GlyphAdvance(Graphics g, char ch, bool bold)
+    {
+        int key = ((int)ch << 1) | (bold ? 1 : 0);
+        if (_glyphWidths.TryGetValue(key, out int w)) return w;
+        var font = bold ? _boldFont : _font;
+        var sz = TextRenderer.MeasureText(g, ch.ToString(), font, new Size(8192, 1024), MeasureFlags);
+        w = sz.Width - (bold ? _overhangBold : _overhangRegular);
+        _glyphWidths[key] = w;
+        return w;
+    }
+
+    private bool IsSpecialChar(Graphics g, char ch, bool bold)
+    {
+        // ASCII glyphs of the monospace terminal face always advance by _cellW.
+        if (ch >= ' ' && ch <= '~') return false;
+        return GlyphAdvance(g, ch, bold) != _cellW;
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -149,11 +211,15 @@ internal sealed class TerminalView : ScrollableControl
                 start = end;
             }
 
-            // Text runs grouped by foreground color + bold flag.
+            // Text runs grouped by foreground color + bold flag. Every run is
+            // placed on the exact cell grid; glyphs wider/narrower than one cell
+            // (fallback symbols) are drawn alone into their own cell so they can
+            // never shift the rest of the row.
             int x = 0;
             while (x < cols)
             {
-                if (_snapshot[y, x].Ch == ' ' || _snapshot[y, x].Ch == '\0')
+                char first = Normalize(_snapshot[y, x].Ch);
+                if (first == ' ')
                 {
                     x++;
                     continue;
@@ -161,22 +227,30 @@ internal sealed class TerminalView : ScrollableControl
                 Color fg = _snapshot[y, x].Fg;
                 bool bold = _snapshot[y, x].Bold;
                 int runStart = x;
+                int end = x;
                 sb.Clear();
-                while (x < cols)
+                while (end < cols)
                 {
-                    ref var cell = ref _snapshot[y, x];
+                    ref var cell = ref _snapshot[y, end];
                     if (cell.Fg != fg || cell.Bold != bold) break;
-                    char ch = cell.Ch;
-                    if (ch == '\0') ch = ' ';
+                    char ch = Normalize(cell.Ch);
+                    if (ch != ' ' && IsSpecialChar(g, ch, bold)) break;
                     sb.Append(ch);
-                    x++;
+                    end++;
                 }
-                int runLen = x - runStart;
-                if (sb.Length == 0) continue;
                 var font = bold ? _boldFont : _font;
-                var rect = new Rectangle(PadX + runStart * _cellW, py, runLen * _cellW + 2, _cellH);
-                TextRenderer.DrawText(g, sb.ToString(), font, rect, fg,
-                    TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+                if (end > runStart)
+                {
+                    var rect = new Rectangle(PadX + runStart * _cellW, py, (end - runStart) * _cellW, _cellH);
+                    TextRenderer.DrawText(g, sb.ToString(), font, rect, fg, DrawFlags);
+                    x = end;
+                    continue;
+                }
+                // Special glyph: clip it to its own cell.
+                char single = Normalize(_snapshot[y, x].Ch);
+                var cellRect = new Rectangle(PadX + x * _cellW, py, _cellW, _cellH);
+                TextRenderer.DrawText(g, single.ToString(), font, cellRect, fg, DrawFlags);
+                x++;
             }
         }
     }
